@@ -2,7 +2,12 @@
 
 只模擬世界怎麼演化：學生怎麼借還車、調度車怎麼在路網上移動與裝卸。
 不定義觀測、動作空間或 reward。規格見 docs/小環境規格.md。
-時間單位是秒（從午夜起算），距離單位是公尺。
+時間單位是秒，從第 0 天午夜起連續累計（第 1 天 08:00 是 86400 + 28800），不會在 86400 歸零。
+距離單位是公尺。
+
+範圍外是一個虛擬的站 OUTSIDE，不在 cfg.stations 裡，車和空位都無限。
+從範圍外騎進來的學生在 OUTSIDE 借車；騎出範圍的學生在 OUTSIDE 還車。
+車數守恆：total_bikes() == 初始站上車數 + 初始貨車載量 + bikes_in - bikes_out。
 """
 from __future__ import annotations
 
@@ -14,11 +19,14 @@ from dataclasses import dataclass, field
 SEQUENTIAL, WAIT, APP = "sequential", "wait", "app"
 # 學生的狀態
 WAITING, WALKING, RIDING, DONE = "waiting", "walking", "riding", "done"
+# 範圍外的虛擬站，可以出現在學生的借車站、還車站
+OUTSIDE = -1
 
 # 同一時刻多件事時的處理順序：先處理還車和貨車完工（車和空位先到位），再處理借車
-# （使用者 2026-12-03 決定）
-_ORDER = {"arrive_return": 0, "veh_done": 1, "veh_arrive": 2, "appear": 3,
-          "arrive_station": 4, "wait_end": 5, "arrive_dest": 6}
+# （使用者 2026-12-03 決定）。seek_return 是騎進範圍、所有站都滿的人重新看 app 找空位，
+# 和 arrive_return 一樣是手上有車的人在找空位，所以排在它後面、貨車完工前面。
+_ORDER = {"arrive_return": 0, "seek_return": 1, "veh_done": 2, "veh_arrive": 3, "appear": 4,
+          "arrive_station": 5, "wait_end": 6, "arrive_dest": 7}
 
 
 @dataclass(frozen=True)
@@ -27,13 +35,14 @@ class Edge:
     v: int
     length_m: float
     tags: frozenset = frozenset({"road"})
+    oneway: bool = False   # True：貨車只能 u→v
 
 
 @dataclass(frozen=True)
 class Station:
     name: str
     xy: tuple
-    node: int          # 調度車停靠的路網節點
+    node: int | None   # 調度車停靠的路網節點；None 是不介入調度站點，貨車不能在這裡裝卸
     capacity: int
 
 
@@ -61,6 +70,8 @@ class StudentSpec:
     dest: tuple
     kind: str
     patience_s: float = 0.0
+    from_outside: bool = False   # 騎車從範圍外進來：origin 是進入範圍的位置，出現時已經在騎車
+    to_outside: bool = False     # 騎出範圍：dest 是離開範圍的位置，借到車就騎到 dest 離開
 
 
 @dataclass(frozen=True)
@@ -71,7 +82,7 @@ class Config:
     bikes0: tuple           # 每站初始車數
     vehicle_types: tuple    # VehicleType
     vehicles: tuple         # VehicleStart
-    t0: float
+    t0: float               # 秒，從第 0 天午夜連續累計；多天的模擬 t1 可以超過 86400
     t1: float               # 調度結束；之後只把還在路上的學生處理完
     walk_mps: float = 1.2
     ride_mps: float = 4.0
@@ -94,8 +105,8 @@ class Student:
     walked_m: float = 0.0
     waited_s: float = 0.0
     ridden_m: float = 0.0
-    borrow_station: int = None
-    return_station: int = None
+    borrow_station: int = None     # 站的編號，或 OUTSIDE
+    return_station: int = None     # 站的編號，或 OUTSIDE
     borrow_t: float = None
     return_t: float = None
     done_t: float = None
@@ -124,10 +135,13 @@ class World:
             raise ValueError("unknown vehicle type")
         self.vehicles = [Vehicle(vtypes[v.vtype], v.node, v.load) for v in cfg.vehicles]
         self.students = [Student(s) for s in sorted(demand, key=lambda s: s.t)]
-        self.adj = [[] for _ in cfg.nodes]
+        self.bikes_in = 0     # 從範圍外騎進來的車
+        self.bikes_out = 0    # 騎出範圍的車
+        self.adj = [[] for _ in cfg.nodes]     # 從每個節點可以開出去的路段（單行道只在 u）
         for e, ed in enumerate(cfg.edges):
             self.adj[ed.u].append(e)
-            self.adj[ed.v].append(e)
+            if not ed.oneway:
+                self.adj[ed.v].append(e)
         self.log = []
         self.pending = set(range(len(self.vehicles)))
         self._q = []
@@ -171,9 +185,9 @@ class World:
         kind = cmd[0]
         if kind == "EDGE":
             e = cmd[1]
+            if e not in self.adj[veh.node]:
+                raise ValueError(f"edge {e} cannot be taken from node {veh.node} (not touching it, or one-way)")
             ed = self.cfg.edges[e]
-            if veh.node not in (ed.u, ed.v):
-                raise ValueError(f"edge {e} does not touch node {veh.node}")
             if not (veh.vtype.tags & ed.tags):
                 raise ValueError(f"vehicle type {veh.vtype.name} cannot use edge {e}")
             other = ed.v if veh.node == ed.u else ed.u
@@ -183,6 +197,10 @@ class World:
             self._start(i, cmd, dur, "veh_arrive", other)
         elif kind in ("LOAD", "UNLOAD"):
             s, k = cmd[1], cmd[2]
+            if not 0 <= s < len(self.cfg.stations):
+                raise ValueError(f"station {s} does not exist")
+            if self.cfg.stations[s].node is None:
+                raise ValueError(f"station {s} has no truck stop")
             if self.cfg.stations[s].node != veh.node:
                 raise ValueError(f"vehicle {i} is not at station {s}")
             if not (isinstance(k, int) and k >= 1):
@@ -227,7 +245,14 @@ class World:
         stu.pos = stu.spec.origin
         stu.behavior = stu.spec.kind
         self._log("appear", student=i)
-        self._go_next(i)
+        if not stu.spec.from_outside:
+            self._go_next(i)
+            return
+        stu.state = RIDING
+        stu.borrow_station, stu.borrow_t = OUTSIDE, self.t
+        self.bikes_in += 1
+        self._log("enter", student=i)
+        self._on_seek_return(i)
 
     def _on_way(self, p, d, s):
         xy = self.cfg.stations[s].xy
@@ -304,7 +329,18 @@ class World:
         self._log("give_up_wait", student=i, station=s)
         self._go_next(i)
 
+    def _on_seek_return(self, i, _=None):
+        """騎在範圍內、還沒選還車站的人看 app。所有站都滿就等 full_retry_s 再看一次。"""
+        r = self._choose_return(self.students[i])
+        if r is None:
+            self.students[i].waited_s += self.cfg.full_retry_s
+            self._push(self.t + self.cfg.full_retry_s, "seek_return", i)
+        else:
+            self._ride(i, r)
+
     def _choose_return(self, stu):
+        if stu.spec.to_outside:
+            return OUTSIDE
         best = None
         for s, st in enumerate(self.cfg.stations):
             if self.bikes[s] >= st.capacity:
@@ -328,21 +364,29 @@ class World:
         stu.state = RIDING
         stu.borrow_station, stu.borrow_t = s, self.t
         self._log("borrow", student=i, station=s, bikes=self.bikes[s])
-        self._ride(i, s, r)
+        self._ride(i, r)
         return True
 
-    def _ride(self, i, frm, to):
+    def _ride(self, i, r):
+        """從目前位置騎到還車站 r；r 是 OUTSIDE 時騎到終點，離開範圍。"""
         stu = self.students[i]
-        d = self.dist(self.cfg.stations[frm].xy, self.cfg.stations[to].xy)
+        target = stu.spec.dest if r == OUTSIDE else self.cfg.stations[r].xy
+        d = self.dist(stu.pos, target)
         stu.ridden_m += d
-        self._push(self.t + d / self.cfg.ride_mps, "arrive_return", i, to)
+        self._push(self.t + d / self.cfg.ride_mps, "arrive_return", i, r)
 
     def _on_arrive_return(self, i, r):
         stu = self.students[i]
+        if r == OUTSIDE:
+            self.bikes_out += 1
+            stu.return_station, stu.return_t = OUTSIDE, self.t
+            self._log("exit", student=i)
+            self._on_arrive_dest(i, None)
+            return
+        stu.pos = self.cfg.stations[r].xy
         if self.bikes[r] < self.cfg.stations[r].capacity:
             self.bikes[r] += 1
             stu.return_station, stu.return_t = r, self.t
-            stu.pos = self.cfg.stations[r].xy
             self._log("return", student=i, station=r, bikes=self.bikes[r])
             stu.state = WALKING
             self._serve_waiting(r)
@@ -354,7 +398,7 @@ class World:
             stu.waited_s += self.cfg.full_retry_s
             self._push(self.t + self.cfg.full_retry_s, "arrive_return", i, r)
         else:
-            self._ride(i, r, r2)
+            self._ride(i, r2)
 
     def _serve_waiting(self, s):
         while self.bikes[s] > 0 and self.waiting[s]:
@@ -431,7 +475,7 @@ class World:
         for s, st in enumerate(c.stations):
             if not 0 <= c.bikes0[s] <= st.capacity:
                 raise ValueError(f"station {s} initial bikes out of range")
-            if not 0 <= st.node < len(c.nodes):
+            if st.node is not None and not 0 <= st.node < len(c.nodes):
                 raise ValueError(f"station {s} node does not exist")
         for e, ed in enumerate(c.edges):
             if not (0 <= ed.u < len(c.nodes) and 0 <= ed.v < len(c.nodes)):
@@ -448,3 +492,5 @@ class World:
                 raise ValueError("student appears outside [t0, t1]")
             if s.spec.patience_s < 0:
                 raise ValueError("patience must be >= 0")
+            if s.spec.from_outside and s.spec.to_outside:
+                raise ValueError("a student cannot both come from and go to outside")

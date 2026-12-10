@@ -88,8 +88,11 @@ final project/
   survey/                  survey 結果：資料與需求還原先讀 00_總覽.md，RL 與 SAR 先讀 01_總覽_RL與SAR.md
   data/                    收到的資料（整理過的成品，內部一致，原始正確性未驗證）
   analysis/                資料檢查與分析腳本、報告
-  docs/                    小環境規格等設計文件
-  sim/                     模擬器程式（小環境）；檢查：python3 -m sim.tests.test_world
+  docs/                    小環境規格、大環境規格等設計文件
+  sim/                     模擬器程式（小環境 small.py、大環境 ntu.py、需求入口 demand.py）；檢查：python3 -m sim.tests.test_world、python3 -m sim.tests.test_ntu
+  sim/data/                大環境的路網與初始車數（由 tools/build_ntu.py 產生）
+  tools/                   建大環境資料的腳本
+  raw/                     OSM 原始檔、不介入調度站點名單
   search/                  最佳解搜尋（環境外面）；檢查：python3 -m search.tests.test_search
   rl/                      PPO（numpy 手寫，環境外面）；檢查：python3 -m rl.tests.test_rl；訓練：python3 -m rl.train；比較：python3 -m rl.evaluate
   _contaminated_2026-12/   12/02 以前的全部內容，只搬不刪
@@ -103,6 +106,13 @@ final project/
 ```
 
 ## 進度紀錄（新的寫在最上面）
+
+### 2026-12-11 大環境（最終環境）
+- 做了什麼：79 站、OSM 貨車路網、範圍外虛擬站、單行道、不介入調度站點、需求檔入口、24 小時連續時間、4 台容量 14 的貨車。規格在 `docs/大環境規格.md`。需求模型還沒好，預設需求是空的，組員照 `sim/demand.py` 的格式交 CSV 就能接上。
+- 使用者決定：範圍外用一個虛擬站；79 站全部納入；不介入調度站點先不調度；貨車 4 台、容量 14，做成參數；時間 24 小時不間斷；舊 GitHub repo 全部清掉重推。
+- 路網資料：OSM 原始檔是 11/23 從 Overpass 下載的，從 `_contaminated_2026-12/archive/truck_graph_review_v1/osm_cache/` 拿出來。只用原始資料，轉換程式重寫。
+- 怎麼驗證：模擬器 29 項、大環境 7 項、搜尋 6 項、PPO 5 項檢查全過。小環境的事件紀錄和改動前逐字相同，基準線不變（29,559、22,887）。3,000 位隨機學生跑一天，車數守恆。
+- 待使用者確認：不介入調度站點的 16 站名單（從報告書圖 9-14 比對，對照圖在 `docs/img/`）；裝卸時間和出車地點；所有站都滿時騎進來的人要怎麼辦。
 
 ### 2026-12-10 接續：補記 12/03 沒寫進紀錄的兩組訓練
 - 做了什麼：12/03 最後還跑了兩組（`rl/runs/ent001_noanneal/`、`rl/runs/ent003_anneal/`，各 4 個種子），當時沒寫進本檔。今天用 `python3 -m rl.evaluate` 重新載入網路重算，數字和 log 一致。程式沒有改。

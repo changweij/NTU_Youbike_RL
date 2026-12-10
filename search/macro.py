@@ -31,7 +31,7 @@ def options(world: World, i=0):
             opts.append(("UNLOAD_ALL", s))
     seen = {veh.node}
     for t, st in enumerate(world.cfg.stations):
-        if st.node not in seen:
+        if st.node is not None and st.node not in seen:
             seen.add(st.node)
             opts.append(("GO", t))
     opts.append(("WAIT", WAIT_S))

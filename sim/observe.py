@@ -1,9 +1,14 @@
 """觀測層：用世界的事件紀錄，產生跟真實開放資料同格式的假資料。
 
-- 快照：每 every_s 秒記一次每站柱上的車數與空位（真實存檔約每 10 分鐘一筆）。
+- 快照：每 every_s 秒記一次每站柱上的車數與空位（真實存檔約每 10 分鐘一筆）。範圍外不在快照裡。
 - 票證：每筆租借的借車整點、借車站名、還車整點、還車站名、騎乘秒數（真實資料時間只到整點）。
+  範圍外那一端的站名是「範圍外」。
 """
 from __future__ import annotations
+
+from .world import OUTSIDE
+
+OUTSIDE_NAME = "範圍外"
 
 
 def snapshots(world, every_s=600):
@@ -26,12 +31,15 @@ def snapshots(world, every_s=600):
 def tickets(world):
     """回傳 [(借車整點, 借車站名, 還車整點, 還車站名, 騎乘秒數), ...]，按借車時刻排序。"""
     names = [st.name for st in world.cfg.stations]
+
+    def name(s):
+        return OUTSIDE_NAME if s == OUTSIDE else names[s]
     rows = []
     for stu in sorted(world.students, key=lambda s: (s.borrow_t is None, s.borrow_t)):
         if stu.borrow_t is None or stu.return_t is None:
             continue
-        rows.append((int(stu.borrow_t // 3600) * 3600, names[stu.borrow_station],
-                     int(stu.return_t // 3600) * 3600, names[stu.return_station],
+        rows.append((int(stu.borrow_t // 3600) * 3600, name(stu.borrow_station),
+                     int(stu.return_t // 3600) * 3600, name(stu.return_station),
                      round(stu.return_t - stu.borrow_t)))
     return rows
 
@@ -48,4 +56,6 @@ def totals(world):
         "ridden_m": sum(s.ridden_m for s in ss),
         "vehicle_m": sum(v.meters for v in world.vehicles),
         "bikes_moved": sum(v.moved for v in world.vehicles),
+        "bikes_in": world.bikes_in,
+        "bikes_out": world.bikes_out,
     }
