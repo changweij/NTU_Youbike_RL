@@ -1,0 +1,109 @@
+stations by scope: {'gongguan_campus': 53, 'ntu_nearby': 14, 'mrt': 6, 'shuiyuan': 6}
+out-of-scope return share, on-campus borrow stations only: 27.9%
+impossible trips:
+                 borrow_hour borrow_sno          return_hour return_sno  ride_duration_seconds
+3027394  2024-10-26 14:00:00  500106004  2024-10-26 14:00:00        NaN                   5897
+3287438  2024-10-30 18:00:00  500119052  2024-10-30 20:00:00  500119088                  20005
+3705739  2024-11-17 18:00:00  500119054  2024-11-18 09:00:00  500101181                    336
+5646846  2025-02-14 18:00:00  500119049  2025-02-14 21:00:00  500101022                    347
+7484214  2025-05-29 19:00:00  500106003  2025-05-29 19:00:00        NaN                   5468
+8597254  2025-06-06 12:00:00  500119006  2025-06-06 12:00:00        NaN                  11637
+trips with return_hour < borrow_hour: 0
+trips with return_hour >= 2025-07-01: 51, with return_sno: 24
+trips returned after 2026:
+                 borrow_hour borrow_sno          return_hour return_sno  ride_duration_seconds
+8732114  2024-08-26 10:00:00  500101022  2034-08-26 10:00:00        NaN              315533109
+ride_duration_seconds > 4 h: 6776, > 1 day: 561, == 0: 13
+identical-row pairs (diff 0 s): 45,998; pairs 1/2/3 s apart: {1: 73139, 2: 72609, 3: 71376}; chance estimate for 0 s: 36,570; excess 9,428
+cross-month trips: 787, of which part of an identical-row group: 20
+coverage if the denominator stops at 2025-06-22: 73.72%
+snapshots where available_bikes + available_docks != total_docks: 530,748 (23.9%)
+hourly coverage by month:
+m
+2024-05    0.726
+2024-06    0.784
+2024-07    0.726
+2024-08    0.711
+2024-09    0.785
+2024-10    0.467
+2024-11    0.820
+2024-12    0.801
+2025-01    0.739
+2025-02    0.764
+2025-03    0.801
+2025-04    0.692
+2025-05    0.741
+2025-06    0.576
+08-22 hours with zero borrows network-wide, by day: {'2024-05-20': 1, '2024-07-24': 14, '2024-07-25': 14, '2024-10-02': 14, '2024-10-03': 14, '2024-10-31': 14}
+  isolated zero-borrow hour 2024-05-20 21:00:00: returns 55
+
+## hourly vs trips
+hourly rows: 790,032
+borrows exact match: 100.000000% (0 rows differ)
+returns exact match: 100.000000% (0 rows differ)
+both exact match: 100.000000%
+trip (sno, hour) keys not in hourly: 17; borrows 0.0, returns 24.0
+         borrows_t  returns_t
+month                        
+2025-07        0.0       24.0
+largest mismatches (hourly minus trips):
+Empty DataFrame
+Columns: [sno, hour, borrows, borrows_t, returns, returns_t]
+Index: []
+
+## hourly vs snapshots (orphan snapshot hours not in hourly: 0)
+[2025-03] rows 58,776, rows with snapshots 47,075
+  snapshot_count: match 100.000000%, differ 0
+  empty_snapshot_count: match 100.000000%, differ 0
+  full_snapshot_count: match 100.000000%, differ 0
+  last_snapshot_at: match 100.000000%, differ 0
+  last_available_bikes: match 100.000000%, differ 0
+  last_available_docks: match 100.000000%, differ 0
+  last_total_docks: match 100.000000%, differ 0
+[全期] rows 790,032, rows with snapshots 571,234
+  snapshot_count: match 100.000000%, differ 0
+  empty_snapshot_count: match 100.000000%, differ 0
+  full_snapshot_count: match 100.000000%, differ 0
+  last_snapshot_at: match 100.000000%, differ 0
+  last_available_bikes: match 100.000000%, differ 0
+  last_available_docks: match 100.000000%, differ 0
+  last_total_docks: match 100.000000%, differ 0
+
+## 結論表
+| 項目 | README | 資料 | 判定 |
+|---|---|---|---|
+| 列數 stations.csv | 79 | 79 | 一致 |
+| 列數 station_months.csv | 1,082 | 1,082 | 一致 |
+| 列數 hourly.csv.gz | 790,032 | 790,032 | 一致 |
+| 列數 snapshots.csv.gz | 2,222,372 | 2,222,372 | 一致 |
+| 列數 trips.csv.gz | 8,732,165 | 8,732,165 | 一致 |
+| 各月站數 73 / 78 / 79 | 2024-05..07=73, 2024-08..2025-01=78, 2025-02起=79 | 2024-05=73, 2024-06=73, 2024-07=73, 2024-08=78, 2024-09=78, 2024-10=78, 2024-11=78, 2024-12=78, 2025-01=78, 2025-02=79, 2025-03=79, 2025-04=79, 2025-05=79, 2025-06=79 | 一致 |
+| 2025-02 新增站為臺大人文館 | 臺大人文館 | 臺大人文館 | 一致 |
+| stations.csv 站數 | 79 | 79 | 一致 |
+| hourly 為「站-月 x 小時」完整格網，主鍵唯一 | 主鍵 sno, hour | 重複鍵 0；站-月不完整 0 個 | 一致 |
+| 成功借車總數 (hourly) | 6,535,064 | 6,535,064 | 一致 |
+| 成功還車總數 (hourly) | 6,428,406 | 6,428,406 | 一致 |
+| 成功借車總數 (station_months) | 6,535,064 | 6,535,064 | 一致 |
+| 成功還車總數 (station_months) | 6,428,406 | 6,428,406 | 一致 |
+| 成功借車總數 (stations) | 6,535,064 | 6,535,064 | 一致 |
+| 成功還車總數 (stations) | 6,428,406 | 6,428,406 | 一致 |
+| 成功借車總數 (trips 中 borrow_sno 非空) | 6,535,064 | 6,535,064 | 一致 |
+| 成功還車總數 (trips 中 return_sno 非空) | 6,428,406 | 6,428,430；其中 return_hour 在 2025-07 以後 24，扣掉後 6,428,406 | 一致 |
+| 範圍內借車還到範圍外約 35% | 約 35% | 2,303,735 / 6,535,064 = 35.3% | 一致 |
+| 小時與騎乘秒數無法相容的旅次 | 6 | 6 | 一致 |
+| 跨月重複旅次已去除 227 筆 | 227 | 去重前的逐月檔不在資料夾內。合併後有 45,192 列與另一列所有欄位相同。同格內秒數相差 1 秒的配對數推得巧合約 36,570 對，實際 45,998 對，超出約 9,428 對。跨月旅次 787 筆中有 20 筆屬於相同列群組。 | 無法檢查 |
+| 最早快照時間 | 2024-05-03 20:47:14 | 2024-05-03 20:47:14 | 一致 |
+| 最後快照時間 | 2025-06-22 23:59:02 | 2025-06-22 23:59:02 | 一致 |
+| 快照覆蓋 72.3% | 72.3% | 72.3052%（定義：hourly 列中 snapshot_count>0 的比例，分母含 2024-05-01..03 與 2025-06-23..30） | 一致 |
+| 2025-06-23..30 有借還、庫存留空 | 有借還，庫存欄位留空 | 借 123,174，還 120,975，snapshot_count>0 的列 0，last_available_bikes 非空 0 | 一致 |
+| snapshot_count=0 時 empty/full/last_* 留空 | 留空 | 符合 | 一致 |
+| 2024 年 7 月、10 月颱風停駛 | 7 月凱米；10 月山陀兒、康芮 | 08-22 時全網零借車的整天：2024-07-24, 2024-07-25, 2024-10-02, 2024-10-03, 2024-10-31 | 一致 |
+| 讀取範例 2025-05-13 16:00 取得 79 站 | 79 | 79 | 一致 |
+| 範例 500119087 為臺大總圖書館西南側 | 臺大總圖書館西南側 | 臺大總圖書館西南側 | 一致 |
+| station_months 月統計 = hourly 加總 | （隱含） | 不符的站-月數 {'borrows': 0, 'returns': 0, 'snapshot_count': 0} | 一致 |
+| stations 全期統計 = station_months 加總 | （隱含） | 不符的站數 {'borrows': 0, 'returns': 0, 'snapshot_count': 0} | 一致 |
+| station_months 首末快照 = snapshots | （隱含） | 不符 0 個站-月；snapshots 中不在 station_months 的站-月 0 | 一致 |
+| stations first_month/last_month = station_months 範圍 | （隱含） | 不符 0 站 | 一致 |
+| hourly 借還 = trips 重算 | （隱含） | 借車完全相符 100.0000%，還車完全相符 100.0000%；trips 有 17 個 (站,小時) 不在 hourly | 一致 |
+| hourly 快照欄位 = snapshots 重算（2025-03） | （隱含） | 100.0000% 列七欄全相符 | 一致 |
+| hourly 快照欄位 = snapshots 重算（全期） | （隱含） | 100.0000% 列七欄全相符 | 一致 |

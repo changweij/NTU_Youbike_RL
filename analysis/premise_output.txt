@@ -1,0 +1,93 @@
+# 新意前提初步檢驗（資料未驗證，結果暫定）
+on-campus stations: 73; neighbors within 300 m per station: mean 12.5; nearest-neighbor distance median 77 m
+snapshot gap minutes, quantiles 50/90/99: [11.0, 33.0, 235.0]
+grid slots: 120,384; slots with interpolated bikes: 42.2%
+excluded low-activity weekdays: 37: 2024-06-05, 2024-06-06, 2024-06-10, 2024-07-24, 2024-07-25, 2024-07-26, 2024-09-17, 2024-10-02, 2024-10-03, 2024-10-10, 2024-10-23, 2024-10-24, 2024-10-30, 2024-10-31, 2024-11-18, 2025-01-01, 2025-01-27, 2025-01-28, 2025-01-29, 2025-01-30, 2025-01-31, 2025-02-03, 2025-02-12, 2025-02-28, 2025-03-31, 2025-04-01, 2025-04-03, 2025-04-04, 2025-04-10, 2025-05-07, 2025-05-26, 2025-05-29, 2025-05-30, 2025-06-09, 2025-06-12, 2025-06-13, 2025-06-17
+onset filter counts: {'raw_onsets': 108525, 'weekday': 89285, 'kept_day': 84552, 'had_bikes_30min': 36517, 'covered': 26896, 'max_raw_onsets_one_station': 2988}
+events kept: 26,896 on 253 days
+pairs within 1500 m: 1,881,156; dropped because station had 0 bikes at onset: 417,717; dropped for thin snapshot coverage in [t0, t0+30]: 338,838 (within 300 m: 56,704)
+design A: pairs with < 2 control weeks dropped: 865,342 of 1,124,601
+design A pairs inside the sparse period 2025-04-09..2025-05-12: 1,552
+
+## A. 同站、同星期、同時刻、前後 6 週對照（焦點站當時有車）
+[30 分鐘內少掉的車數]
+  near <= 300 m: pairs 40,431, events 12,777, days 253 | event mean 1.779, control mean 0.855 | mean diff +0.924 [+0.774, +1.072] | median diff +0.580 [+0.486, +0.657]
+  far 600-1500 m: pairs 131,318, events 17,150, days 253 | event mean 1.029, control mean 0.711 | mean diff +0.317 [+0.221, +0.412] | median diff +0.197 [+0.136, +0.263]
+[30 分鐘內見底的比例]
+  near <= 300 m: pairs 40,431, events 12,777, days 253 | event mean 0.136, control mean 0.106 | mean diff +0.030 [+0.025, +0.035] | median diff +0.000 [+0.000, +0.000]
+  far 600-1500 m: pairs 131,318, events 17,150, days 253 | event mean 0.095, control mean 0.088 | mean diff +0.007 [+0.004, +0.010] | median diff +0.000 [+0.000, +0.000]
+[該小時成功借車數 (trips)]
+  near <= 300 m: pairs 40,431, events 12,777, days 253 | event mean 23.280, control mean 20.990 | mean diff +2.290 [+1.541, +2.992] | median diff +1.000 [+0.667, +1.500]
+  far 600-1500 m: pairs 131,318, events 17,150, days 253 | event mean 20.612, control mean 18.688 | mean diff +1.924 [+1.358, +2.535] | median diff +1.000 [+0.500, +1.333]
+
+## A 依距離分段（平均差）
+[少掉的車數]
+  0-150 m: pairs 9,439, events 6,373, days 249 | event mean 1.799, control mean 0.739 | mean diff +1.060 [+0.881, +1.251]
+  150-300 m: pairs 30,992, events 11,378, days 253 | event mean 1.773, control mean 0.891 | mean diff +0.883 [+0.734, +1.036]
+  300-600 m: pairs 87,510, events 15,475, days 253 | event mean 1.507, control mean 0.957 | mean diff +0.549 [+0.419, +0.686]
+  600-1000 m: pairs 98,126, events 16,485, days 253 | event mean 1.157, control mean 0.817 | mean diff +0.341 [+0.234, +0.439]
+  1000-1500 m: pairs 33,192, events 11,508, days 252 | event mean 0.648, control mean 0.399 | mean diff +0.248 [+0.134, +0.358]
+[借車數 (trips)]
+  0-150 m: pairs 9,439, events 6,373, days 249 | event mean 22.455, control mean 20.231 | mean diff +2.224 [+1.601, +2.829]
+  150-300 m: pairs 30,992, events 11,378, days 253 | event mean 23.532, control mean 21.221 | mean diff +2.310 [+1.515, +3.027]
+  300-600 m: pairs 87,510, events 15,475, days 253 | event mean 24.329, control mean 22.055 | mean diff +2.274 [+1.496, +3.084]
+  600-1000 m: pairs 98,126, events 16,485, days 253 | event mean 20.995, control mean 19.102 | mean diff +1.894 [+1.271, +2.487]
+  1000-1500 m: pairs 33,192, events 11,508, days 252 | event mean 19.479, control mean 17.465 | mean diff +2.014 [+1.481, +2.513]
+
+## B. 區域忙碌控制：近站超額 減 遠站超額（每個事件一筆）
+  [少掉的車數] events 12,448, days 252 | near excess +1.166, far excess +0.429 | mean DiD +0.737 [+0.618, +0.853] | median DiD +0.547 [+0.445, +0.658]
+  [見底比例] events 12,448, days 252 | near excess +0.040, far excess +0.009 | mean DiD +0.031 [+0.025, +0.037] | median DiD +0.000 [+0.000, +0.000]
+  [借車數 (trips)] events 12,448, days 252 | near excess +2.492, far excess +1.795 | mean DiD +0.697 [+0.506, +0.885] | median DiD +0.333 [+0.183, +0.490]
+
+## B 依時段（少掉的車數，DiD 平均）
+  07-10: events 1,765 | near excess +1.140 [+0.927, +1.336] | DiD +1.059 [+0.775, +1.337]
+  10-16: events 5,012 | near excess +0.483 [+0.342, +0.612] | DiD +0.498 [+0.354, +0.643]
+  16-20: events 5,069 | near excess +1.439 [+1.149, +1.713] | DiD +0.917 [+0.693, +1.130]
+  20-24: events 602 | near excess +0.926 [+0.584, +1.258] | DiD +0.271 [-0.182, +0.721]
+
+## C. 焦點站差點見底對照（前 30 分鐘流失 >= 事件、但當時與之後 30 分鐘都有車；+-6 週、+-30 分鐘）
+  pairs within 300 m: 186,286; dropped for < 2 near-miss windows: 117,470
+  [少掉的車數] near: pairs 68,816, events 15,731, days 253 | event mean 1.438, control mean 0.618 | mean diff +0.820 [+0.706, +0.934] | median diff +0.485 [+0.426, +0.548]
+  [見底比例] near: pairs 68,816, events 15,731, days 253 | event mean 0.203, control mean 0.169 | mean diff +0.034 [+0.027, +0.041] | median diff +0.000 [+0.000, +0.000]
+  [借車數 (trips)] near: pairs 68,816, events 15,731, days 253 | event mean 21.500, control mean 20.679 | mean diff +0.822 [+0.232, +1.416] | median diff +0.273 [+0.000, +0.750]
+  依時段（少掉的車數）
+    07-10: pairs 8,517, events 2,041, days 238 | event mean 1.134, control mean -0.016 | mean diff +1.150 [+0.965, +1.315]
+    10-16: pairs 27,973, events 5,487, days 249 | event mean 0.160, control mean -0.175 | mean diff +0.334 [+0.204, +0.467]
+    16-20: pairs 29,886, events 7,004, days 243 | event mean 2.716, control mean 1.544 | mean diff +1.173 [+0.976, +1.369]
+    20-24: pairs 2,438, events 1,197, days 225 | event mean 1.511, control mean 0.585 | mean diff +0.926 [+0.675, +1.179]
+
+## D. 調度車敏感度（A 設計、300 m 內、少掉的車數）
+  all windows: pairs 40,431, events 12,777, days 253 | event mean 1.779, control mean 0.855 | mean diff +0.924 [+0.788, +1.064]
+  drop windows with a one-step rise >= 5: pairs 28,180, events 11,120, days 253 | event mean 3.208, control mean 2.372 | mean diff +0.836 [+0.691, +0.975]
+  also drop one-step fall >= 8: pairs 23,121, events 10,116, days 253 | event mean 1.409, control mean 0.910 | mean diff +0.499 [+0.418, +0.578]
+  design C, drop rise >= 5: pairs 52,270, events 14,940, days 253 | event mean 2.739, control mean 2.030 | mean diff +0.708 [+0.603, +0.814]
+  design A with +-3 weeks only: pairs 20,040, events 7,789, days 243 | event mean 2.079, control mean 1.077 | mean diff +1.002 [+0.804, +1.188]
+
+## F. 時間先後：焦點站見底前 30 分鐘 vs 見底後 30 分鐘的超額流失（A 對照，前後都有覆蓋的配對）
+  near <= 300 m pre-onset excess: pairs 35,318, events 12,084, days 252 | event mean -0.082, control mean -0.081 | mean diff -0.001 [-0.095, +0.101]
+  near <= 300 m post-onset excess: pairs 35,318, events 12,084, days 252 | event mean 1.837, control mean 0.907 | mean diff +0.930 [+0.792, +1.078]
+  near <= 300 m post minus pre excess: +0.931 [+0.725, +1.136]
+  far 600-1500 m pre-onset excess: pairs 113,885, events 16,895, days 253 | event mean -1.033, control mean -1.002 | mean diff -0.031 [-0.085, +0.019]
+  far 600-1500 m post-onset excess: pairs 113,885, events 16,895, days 253 | event mean 1.053, control mean 0.725 | mean diff +0.327 [+0.228, +0.429]
+  far 600-1500 m post minus pre excess: +0.359 [+0.232, +0.488]
+  near minus far of (post minus pre): events 11,682, +0.711 [+0.546, +0.908]
+
+## G. 量級檢查：近站多出的借車，能否全由焦點站失去的借車解釋
+  focal borrows in the clock hour holding t0+30: usual 17.35, on event day 14.93, lost +2.42 (events 17,907)
+  near stations with bikes at onset per event: mean 9.0
+  events with another kept onset within 300 m and 15 min: 16,996 of 26,896 (63%)
+  near-specific extra borrows per station-hour (near minus far excess): +0.37; times stations: +3.31 per hour
+  near-specific extra bike loss per station per 30 min: +0.61; times stations: +5.48 per 30 min
+
+## H. 分解：同一整點小時的快照淨流失 = 票證淨借出 (借-還) + 殘差（調度車等）；A 對照
+  [快照淨流失] near excess +0.722 [+0.546, +0.903] (pairs 33,538) | far excess +0.471 [+0.333, +0.611] | DiD +0.404 [+0.232, +0.576] (events 11,324)
+  [票證淨借出] near excess +0.965 [+0.770, +1.171] (pairs 33,538) | far excess +0.400 [+0.256, +0.543] | DiD +0.674 [+0.457, +0.888] (events 11,324)
+  [殘差] near excess -0.243 [-0.395, -0.099] (pairs 33,538) | far excess +0.071 [-0.010, +0.153] | DiD -0.270 [-0.460, -0.084] (events 11,324)
+  [借車] near excess +2.510 [+1.752, +3.306] (pairs 33,538) | far excess +2.054 [+1.392, +2.643] | DiD +0.805 [+0.577, +1.043] (events 11,324)
+  [還車] near excess +1.545 [+0.888, +2.194] (pairs 33,538) | far excess +1.654 [+1.085, +2.203] | DiD +0.131 [-0.071, +0.324] (events 11,324)
+
+## E. 探索：焦點站 15 分鐘後是否仍空（屬事後變數，只供參考）
+  A near, 15 分鐘後仍空: pairs 15,364, events 5,471, days 251 | event mean 2.475, control mean 1.125 | mean diff +1.350 [+1.160, +1.554]
+  C near, 15 分鐘後仍空: pairs 29,399, events 7,298, days 252 | event mean 1.929, control mean 0.761 | mean diff +1.169 [+1.021, +1.314]
+  A near, 15 分鐘內已有車: pairs 25,067, events 7,306, days 251 | event mean 1.353, control mean 0.690 | mean diff +0.663 [+0.527, +0.802]
+  C near, 15 分鐘內已有車: pairs 39,417, events 8,433, days 253 | event mean 1.072, control mean 0.512 | mean diff +0.560 [+0.427, +0.675]
