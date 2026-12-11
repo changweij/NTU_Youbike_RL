@@ -22,8 +22,8 @@ UTF-8（可以有 Excel 的 BOM），第一行一定是下面這行表頭，欄�
 
 - from_outside=1：origin 是學生騎著車進入範圍的位置（例如橋頭、路口），不是校外的真正起點。
   學生出現時已經在騎車：他從範圍外借了一輛車（借車站記為 OUTSIDE，World.bikes_in 加 1），
-  看 app 選離 dest 最近、有空位的站，從 origin 騎過去還車，再走到 dest。所有站都滿時，原地等
-  full_retry_s 秒（算進等待秒數）再看一次 app。kind 和 patience_s 用不到，但仍要填合法的值。
+  看 app 選離 dest 最近、有空位的站，從 origin 騎過去還車，再走到 dest。所有站都滿時，模擬器
+  丟 world.AllDocksFull（現實中幾乎不會發生，使用者 2026-12-11 決定直接報錯）。kind 和 patience_s 用不到，但仍要填合法的值。
 - to_outside=1：dest 是學生騎著車離開範圍的位置，不是校外的真正終點。學生和其他人一樣從 origin
   找車（同樣的 kind，順路是朝 dest 算）。借到車就從借車站騎到 dest，在那裡離開範圍（還車站記為
   OUTSIDE，World.bikes_out 加 1），之後不再走路。一路都借不到車，就走到 dest（台大沒有放棄）。

@@ -11,7 +11,7 @@ import random
 import tempfile
 
 from sim import control, demand, geo, observe, small
-from sim.world import (APP, OUTSIDE, SEQUENTIAL, WAIT, Config, Edge, Station, StudentSpec,
+from sim.world import (APP, OUTSIDE, AllDocksFull, SEQUENTIAL, WAIT, Config, Edge, Station, StudentSpec,
                        VehicleStart, VehicleType, World)
 
 
@@ -323,16 +323,26 @@ def test_from_outside_rides_in_then_walks():
     assert observe.totals(w)["bikes_in"] == 1
 
 
-def test_from_outside_waits_while_every_dock_is_full():
-    # 兩站都滿。貨車 t=0 在 A 裝 1 輛，t=75 才裝完。騎進來的人 t=0、60 看 app 都沒空位（各等 60 s），
-    # t=120 看到 A 有空位：騎 200 m 到 A（t=170），再走 100 m 到終點（t=270）。
-    cmds = iter([("LOAD", 0, 1)])
+def test_every_dock_full_raises():
+    # 兩站都滿。騎進來的人看 app 沒有空位：直接報錯（使用者 2026-12-11 決定）。
     stu = StudentSpec(0.0, (-200, 0), (100, 0), SEQUENTIAL, from_outside=True)
-    w = control.run(tiny((1, 1), [stu], caps=(1, 1)), lambda w, i: next(cmds, ("WAIT", w.cfg.t1 - w.t)))
-    s = w.students[0]
-    assert (s.waited_s, s.ridden_m, s.walked_m) == (120.0, 200.0, 100.0)
-    assert (s.return_station, s.return_t, s.done_t) == (0, 170.0, 270.0)
-    assert w.bikes == [1, 1] and w.vehicles[0].load == 1 and conserved(w)
+    try:
+        control.run(tiny((1, 1), [stu], caps=(1, 1)), control.no_dispatch)
+    except AllDocksFull:
+        pass
+    else:
+        raise AssertionError("expected AllDocksFull")
+    # 範圍內騎到滿站、其他站也都滿：同樣報錯。學生 0 在 A 借車要騎到 B（t=25 到）；
+    # 途中兩位騎進來的人把 B（t=3.5）和 A（t=3.25）還滿。
+    dem = [StudentSpec(0.0, (0, 0), (300, 0), SEQUENTIAL),
+           StudentSpec(1.0, (90, 0), (100, 0), SEQUENTIAL, from_outside=True),
+           StudentSpec(2.0, (5, 0), (0, 0), SEQUENTIAL, from_outside=True)]
+    try:
+        control.run(tiny((1, 1), dem, caps=(1, 2)), control.no_dispatch)
+    except AllDocksFull:
+        pass
+    else:
+        raise AssertionError("expected AllDocksFull")
 
 
 def test_to_outside_rides_out_without_walking():

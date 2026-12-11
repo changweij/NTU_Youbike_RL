@@ -8,7 +8,8 @@
 超參數、預設值與來源：
 - n_trucks = 4、truck_capacity = 14：大環境設定（2026-12-11）。
 - truck_speed_mps = 5.5：校內速限 20 km/h（約 5.56 m/s）。校外道路也用同一個速度，是簡化。
-- load_fixed_s = 60、load_per_bike_s = 15：沿用小環境（sim/small.py）的猜測值，沒有實測根據。
+- load_fixed_s = 60：沿用小環境（sim/small.py）的猜測值，沒有實測根據。
+- load_per_bike_s = 10：使用者 2026-12-11 指定。
 - start_nodes = None：所有貨車空車從捷運公館站(2號出口) 的停靠節點出發（暫定）。
   給定時是每台貨車的出發節點，長度要等於 n_trucks。
 - t0 = 0、t1 = 86400：一天 24 小時連續時間，秒。
@@ -54,7 +55,7 @@ def stations_by_sno():
 
 
 def config(n_trucks=4, truck_capacity=14, truck_speed_mps=5.5, load_fixed_s=60.0,
-           load_per_bike_s=15.0, start_nodes=None, t0=0.0, t1=86400.0,
+           load_per_bike_s=10.0, start_nodes=None, t0=0.0, t1=86400.0,
            bikes_date="2025-05-13", **overrides) -> Config:
     nodes, edges, stations, _ = _network()
     if start_nodes is None:

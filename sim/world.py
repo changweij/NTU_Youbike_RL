@@ -23,10 +23,13 @@ WAITING, WALKING, RIDING, DONE = "waiting", "walking", "riding", "done"
 OUTSIDE = -1
 
 # 同一時刻多件事時的處理順序：先處理還車和貨車完工（車和空位先到位），再處理借車
-# （使用者 2026-12-03 決定）。seek_return 是騎進範圍、所有站都滿的人重新看 app 找空位，
-# 和 arrive_return 一樣是手上有車的人在找空位，所以排在它後面、貨車完工前面。
-_ORDER = {"arrive_return": 0, "seek_return": 1, "veh_done": 2, "veh_arrive": 3, "appear": 4,
-          "arrive_station": 5, "wait_end": 6, "arrive_dest": 7}
+# （使用者 2026-12-03 決定）
+_ORDER = {"arrive_return": 0, "veh_done": 1, "veh_arrive": 2, "appear": 3,
+          "arrive_station": 4, "wait_end": 5, "arrive_dest": 6}
+
+
+class AllDocksFull(RuntimeError):
+    """手上有車的學生看 app，範圍內每一站都滿。使用者 2026-12-11 判斷現實中幾乎不會發生，所以直接報錯。"""
 
 
 @dataclass(frozen=True)
@@ -88,7 +91,6 @@ class Config:
     ride_mps: float = 4.0
     detour_factor: float = 1.3     # 直線距離乘這個係數當作實際距離
     detour_limit_m: float = 150.0  # 「順路」最多可以多繞幾公尺
-    full_retry_s: float = 60.0     # 所有站都滿時，騎車的人等多久再看一次 app
 
 
 @dataclass
@@ -252,7 +254,7 @@ class World:
         stu.borrow_station, stu.borrow_t = OUTSIDE, self.t
         self.bikes_in += 1
         self._log("enter", student=i)
-        self._on_seek_return(i)
+        self._ride(i, self._return_or_raise(i))
 
     def _on_way(self, p, d, s):
         xy = self.cfg.stations[s].xy
@@ -329,14 +331,11 @@ class World:
         self._log("give_up_wait", student=i, station=s)
         self._go_next(i)
 
-    def _on_seek_return(self, i, _=None):
-        """騎在範圍內、還沒選還車站的人看 app。所有站都滿就等 full_retry_s 再看一次。"""
+    def _return_or_raise(self, i):
         r = self._choose_return(self.students[i])
         if r is None:
-            self.students[i].waited_s += self.cfg.full_retry_s
-            self._push(self.t + self.cfg.full_retry_s, "seek_return", i)
-        else:
-            self._ride(i, r)
+            raise AllDocksFull(f"t={self.t}: student {i} has a bike but every station is full")
+        return r
 
     def _choose_return(self, stu):
         if stu.spec.to_outside:
@@ -393,12 +392,7 @@ class World:
             self._walk(i, stu.spec.dest, "arrive_dest", None)
             return
         self._log("full", student=i, station=r)
-        r2 = self._choose_return(stu)        # app 是即時的：當下有空位的站都看得到
-        if r2 is None:
-            stu.waited_s += self.cfg.full_retry_s
-            self._push(self.t + self.cfg.full_retry_s, "arrive_return", i, r)
-        else:
-            self._ride(i, r2)
+        self._ride(i, self._return_or_raise(i))   # app 是即時的：當下有空位的站都看得到
 
     def _serve_waiting(self, s):
         while self.bikes[s] > 0 and self.waiting[s]:
@@ -457,8 +451,8 @@ class World:
         c = self.cfg
         if not c.t0 <= c.t1:
             raise ValueError("t0 must be <= t1")
-        if not (c.walk_mps > 0 and c.ride_mps > 0 and c.full_retry_s > 0 and c.detour_factor > 0):
-            raise ValueError("speeds, detour_factor and full_retry_s must be positive")
+        if not (c.walk_mps > 0 and c.ride_mps > 0 and c.detour_factor > 0):
+            raise ValueError("speeds and detour_factor must be positive")
         names = [vt.name for vt in c.vehicle_types]
         for v in c.vehicles:
             if v.vtype not in names:
