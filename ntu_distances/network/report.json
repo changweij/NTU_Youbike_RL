@@ -1,0 +1,204 @@
+{
+  "projection": {
+    "lat0": 25.017440101265823,
+    "lon0": 121.53883154430383
+  },
+  "speeds_kmh": {
+    "motorway": 80,
+    "trunk": 60,
+    "primary": 50,
+    "secondary": 50,
+    "tertiary": 40,
+    "motorway_link": 40,
+    "trunk_link": 40,
+    "primary_link": 40,
+    "secondary_link": 40,
+    "tertiary_link": 30,
+    "unclassified": 30,
+    "residential": 30,
+    "living_street": 20,
+    "service": 20,
+    "road": 30
+  },
+  "campus_kmh": 20.0,
+  "routing": {
+    "by": "calibrated time",
+    "campus_factor": 1.5,
+    "offcampus_factor_1000": 2.79,
+    "offcampus_factor_1730": 3.44,
+    "campus_road": "at least half of the edge inside an NTU campus outline"
+  },
+  "main_campus_gates": {
+    "official": [
+      "G05",
+      "G12",
+      "G14",
+      "G35"
+    ]
+  },
+  "snap_mode": "nearest",
+  "snap_radius_m": 60.0,
+  "parking": "nearest node; on service, a station inside the main campus parks at the nearest node inside it",
+  "networks": {
+    "drive": {
+      "nodes": 1011,
+      "edges": 2207,
+      "km": 236.9,
+      "campus_km": 4.6,
+      "dropped_outside_scc": 190,
+      "main_campus_crossings": {
+        "official_used": [
+          "G12",
+          "G14"
+        ],
+        "closed": [],
+        "closed_directed_edges": 0
+      },
+      "candidates_per_station": {
+        "median": 1.0,
+        "max": 1
+      },
+      "pairs_using_non_nearest_candidate": 0.0,
+      "parked_inside_instead_of_nearest": [],
+      "zero_time_pairs": 190,
+      "van_time_min": {
+        "p10": 0.73,
+        "median": 2.66,
+        "p90": 5.1,
+        "max": 7.07
+      },
+      "van_time_min_1000": {
+        "p10": 1.52,
+        "median": 6.21,
+        "p90": 10.83,
+        "max": 15.35
+      },
+      "van_time_min_1730": {
+        "p10": 1.65,
+        "median": 7.25,
+        "p90": 12.52,
+        "max": 17.74
+      },
+      "campus_share_of_free_flow_time": 0.487,
+      "detour_ratio_median": 2.01,
+      "asymmetric_pairs_over_60s_1000": 0.515,
+      "snap_m": {
+        "median": 90.8,
+        "max": 244.6,
+        "over_100m": 36
+      }
+    },
+    "service": {
+      "nodes": 3735,
+      "edges": 8379,
+      "km": 476.7,
+      "campus_km": 34.2,
+      "dropped_outside_scc": 363,
+      "main_campus_crossings": {
+        "official_used": [
+          "G05",
+          "G12",
+          "G14",
+          "G35"
+        ],
+        "closed": [
+          "G01",
+          "G02",
+          "G03",
+          "G04",
+          "G06",
+          "G07",
+          "G08",
+          "G09",
+          "G19",
+          "G25",
+          "G29",
+          "G30",
+          "G31",
+          "G39"
+        ],
+        "closed_directed_edges": 33
+      },
+      "candidates_per_station": {
+        "median": 1.0,
+        "max": 1
+      },
+      "pairs_using_non_nearest_candidate": 0.0,
+      "parked_inside_instead_of_nearest": [
+        "臺大農業陳列館北側",
+        "臺大立體機車停車場",
+        "臺大社科院西側"
+      ],
+      "zero_time_pairs": 12,
+      "van_time_min": {
+        "p10": 1.12,
+        "median": 2.7,
+        "p90": 4.27,
+        "max": 7.49
+      },
+      "van_time_min_1000": {
+        "p10": 1.91,
+        "median": 4.83,
+        "p90": 8.42,
+        "max": 16.31
+      },
+      "van_time_min_1730": {
+        "p10": 1.93,
+        "median": 5.11,
+        "p90": 9.68,
+        "max": 20.11
+      },
+      "campus_share_of_free_flow_time": 0.721,
+      "detour_ratio_median": 1.61,
+      "asymmetric_pairs_over_60s_1000": 0.317,
+      "snap_m": {
+        "median": 22.4,
+        "max": 89.5,
+        "over_100m": 0
+      }
+    },
+    "bike": {
+      "nodes": 4869,
+      "edges": 11242,
+      "km": 582.1,
+      "dropped_outside_scc": 428,
+      "snap_m": {
+        "median": 18.61811860373424,
+        "max": 83.86956324246037
+      }
+    },
+    "walk": {
+      "nodes": 12183,
+      "edges": 34294,
+      "km": 1126.9,
+      "dropped_outside_scc": 231,
+      "snap_m": {
+        "median": 8.25993379599148,
+        "max": 59.57795060731351
+      }
+    }
+  },
+  "osm_source": {
+    "pbf": {
+      "file": "taiwan-261209.osm.pbf",
+      "md5": "7e6d4cf8de8ab050433afda4a2f0348f",
+      "bytes": 330046574,
+      "mtime_utc": "2026-12-09T23:29:48+00:00"
+    },
+    "osmnx": "2.1.2",
+    "osmium": "osmium version 1.19.0"
+  },
+  "nearest_station_walk_m": {
+    "median": 125,
+    "under_100m": 17,
+    "under_200m": 70,
+    "under_300m": 75,
+    "under_400m": 79
+  },
+  "pairs_within_walk_m": {
+    "100": 13,
+    "200": 106,
+    "300": 250,
+    "400": 440
+  }
+}

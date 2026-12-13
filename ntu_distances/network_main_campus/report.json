@@ -1,0 +1,38 @@
+{
+  "stations": 52,
+  "stations_by_scope": {
+    "gongguan_campus": 52
+  },
+  "outline": "largest ring of 校總區 in campus_layers.json (86.0 ha)",
+  "network": {
+    "nodes": 207,
+    "edges": 471,
+    "km": 23.2,
+    "dropped_outside_scc": 3891
+  },
+  "calibrated": "free flow x 1.5 at all hours (every road is a campus road)",
+  "snap_m": {
+    "median": 24.60108245819582,
+    "max": 89.54153722188803,
+    "over_60m": 6,
+    "moved_vs_full_network": 0
+  },
+  "van_time_min": {
+    "p10": 0.86,
+    "median": 2.27,
+    "p90": 3.71,
+    "max": 4.87
+  },
+  "van_time_min_calibrated": {
+    "p10": 1.29,
+    "median": 3.41,
+    "p90": 5.56,
+    "max": 7.3
+  },
+  "vs_full_network_1000": {
+    "pairs_slower_over_1min": 0.003,
+    "pairs_faster_over_1min": 0.0,
+    "median_extra_min": 0.0
+  },
+  "zero_time_pairs": 10
+}
