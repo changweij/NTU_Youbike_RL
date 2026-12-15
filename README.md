@@ -1,52 +1,180 @@
-# NTU YouBike 模擬環境
+# NTU YouBike 調度模擬環境
 
-台大 YouBike 調度的模擬環境，事件驅動、連續時間。它只模擬世界怎麼演化：學生怎麼借還車、貨車怎麼在路網上移動與裝卸。觀測、動作空間和 reward 都不在這裡定義。
+台大校園周邊 YouBike 2.0 的調度模擬環境。事件驅動、連續時間，只用 Python 標準函式庫。
 
-## 檔案
+它只模擬**世界怎麼演化**：學生怎麼借車、找站、等待、還車，貨車怎麼沿著真實路網開、在站點裝卸。觀測、動作空間和 reward **都不在環境裡**，由使用者在外面定義。第 6 節給出我們訓練時用的成本與 reward 做法。
 
-| 路徑 | 內容 |
-|---|---|
-| `sim/world.py` | 世界模擬器 |
-| `sim/ntu.py` | 大環境設定：79 站、OSM 路網、4 台貨車、24 小時 |
-| `sim/small.py` | 小環境設定：3 站、1 台貨車、固定需求 |
-| `sim/demand.py` | 需求 CSV 的格式說明與讀寫 |
-| `sim/observe.py` | 觀測層：產生和開放資料同格式的快照與票證 |
-| `sim/control.py` | 控制者範例：不調度、簡單規則 |
-| `sim/geo.py` | 經緯度和公尺座標互換 |
-| `sim/data/` | 大環境的路網、站點與初始車數 |
-| `tools/build_ntu.py` | 重建 `sim/data/`，需要 numpy 和 YouBike 原始資料（不在 repo 裡） |
-| `raw/` | OSM 原始檔、不介入調度站點名單 |
-| `docs/` | 大環境規格、小環境規格 |
+## 1. 快速開始
 
-## 使用
-
-在 repo 根目錄執行。模擬器只用 Python 標準函式庫。
+在 repo 根目錄執行，需要 Python 3.10 以上。
 
 ```python
-from sim import control, observe, small
+# 大環境：79 站、真實路網、4 台貨車，用附的一天範例需求跑 07:00–20:00
+import json
+from sim import control, demand, ntu, observe
+from sim.world import World
+
+bikes0 = tuple(json.load(open("examples/bikes0_2025-03-24_0700.json", encoding="utf-8"))["bikes0"])
+cfg = ntu.config(t0=7 * 3600, t1=20 * 3600, bikes0=bikes0)
+students = demand.load_csv("examples/demand_sample_0700-2000.csv")
+
+w = World(cfg, students)
+control.run(w, control.simple_rule)          # 或 control.no_dispatch
+print(observe.totals(w))
+print("成本", sum(s.walked_m + s.waited_s * cfg.walk_mps for s in w.students))
+```
+
+```python
+# 小環境：3 站、1 台貨車、固定需求，適合除錯
+from sim import control, small
 from sim.world import World
 
 w = World(small.config(), small.demand())
 control.run(w, control.simple_rule)
-print(observe.totals(w))
 ```
 
-大環境預設沒有需求，要自己提供 CSV，格式見 `sim/demand.py` 開頭：
-
-```python
-from sim import control, demand, ntu
-from sim.world import World
-
-w = World(ntu.config(), demand.load_csv("你的需求.csv"))
-control.run(w, control.simple_rule)
-```
-
-## 檢查
+檢查：
 
 ```bash
 python3 -m sim.tests.test_world
 python3 -m sim.tests.test_ntu
 ```
+
+## 2. 檔案
+
+| 路徑 | 內容 |
+|---|---|
+| `sim/world.py` | 世界模擬器（事件佇列、學生、貨車、車數守恆） |
+| `sim/ntu.py` | 大環境設定：79 站、OSM 路網、16 個不介入調度站點、4 台貨車 |
+| `sim/small.py` | 小環境設定：3 站、1 台貨車、固定需求 |
+| `sim/demand.py` | 需求 CSV 的格式說明與讀寫 |
+| `sim/observe.py` | 觀測層：產生和開放資料同格式的快照、票證，以及總計 |
+| `sim/control.py` | 控制者範例：不調度、簡單規則、最短路的下一條路段 |
+| `sim/geo.py` | 經緯度和公尺座標互換 |
+| `sim/data/` | 大環境的路網、站點、預設初始車數 |
+| `tools/build_ntu.py` | 從 `raw/` 重建 `sim/data/`，另需 YouBike 原始資料（不在 repo） |
+| `raw/` | OSM 原始檔、不介入調度站點名單 |
+| `examples/` | 一天的範例需求、對應的 07:00 初始車數 |
+| `docs/大環境規格.md`、`docs/小環境規格.md` | 設計規格與每項決定的來源 |
+
+## 3. 世界的規則
+
+### 3.1 時間與空間
+
+- 時間單位是秒，從第 0 天午夜起連續累計，過了 86400 不歸零。`t0` 開始，`t1` 之後貨車不再接指令，模擬只把路上的學生處理完。
+- 空間是連續座標（公尺），原點在北緯 25.0175、東經 121.5375，x 往東、y 往北。學生走路、騎車的距離是直線距離 × 1.3。
+- 貨車只能沿 OpenStreetMap 的貨車可行道路開，遵守單行道。路網有 1,707 個節點、2,384 條路段。
+- 範圍外是一個虛擬站 `OUTSIDE`，車和空位都沒有上限。
+
+### 3.2 學生
+
+每位學生有出現時刻、起點、終點、應對類型和耐心。
+
+- **借車**：走到站，有車就借。沒車時依類型處理：
+  - `sequential`（一站一站試）：去下一個「順路」的站，順路的意思是繞路不超過 150 m；都沒有就走到終點。
+  - `wait`（先等再走）：在原站等到耐心用完，期間有人還車或貨車放車就借走；等不到就改成一站一站試。
+  - `app`（看 app）：直接去最近、app 顯示有車的順路站；到了沒車就改成一站一站試。
+- **台大沒有「放棄」**：一路都借不到車的學生，就走到終點。走的路和等的時間都會記下來。
+- **還車**：看 app，選離終點最近、有空位的站；到了滿了就再看一次。手上有車時範圍內每站都滿，會丟出 `AllDocksFull`。
+- **範圍外**：`from_outside` 的學生出現時已經在騎車，從進入點騎到還車站；`to_outside` 的學生借到車後騎到離開點，車離開範圍。
+- 速度：走路 1.2 m/s，騎車 4.0 m/s。都是 `Config` 的參數。
+
+### 3.3 貨車
+
+| 參數 | 大環境預設 |
+|---|---|
+| 數量、容量 | 4 台，每台 14 輛 |
+| 速度 | 5.5 m/s（校內速限 20 km/h） |
+| 裝卸 k 輛 | 60 + 10 × k 秒 |
+| 出發 | 空車，從捷運公館站（2 號出口）出發 |
+| 不能停靠 | 16 個不介入調度站點（`Station.node is None`），名單在 `raw/no_truck_stations.csv` |
+
+都可以用 `ntu.config(...)` 的參數改。
+
+## 4. 介面
+
+```python
+w = World(cfg, students)        # students：StudentSpec 串列，可用 demand.load_csv 讀
+ready = w.advance()             # 處理事件，直到有貨車需要指令，回傳那些貨車的編號；全部結束時回傳 []
+w.command(i, cmd)               # 對貨車 i 下一個指令
+w.run_until(t)                  # 前進到時刻 t，需要指令的貨車留在原地
+w.done                          # 所有事件都處理完了
+```
+
+一次只對一台貨車下一個**物理指令**：
+
+| 指令 | 意思 |
+|---|---|
+| `("EDGE", e)` | 沿路段 `e` 開到另一端，必須從目前節點出發、遵守單行道 |
+| `("LOAD", s, k)` | 在站 `s` 裝 `k` 輛，貨車必須停在該站的停靠節點 |
+| `("UNLOAD", s, k)` | 在站 `s` 卸 `k` 輛 |
+| `("WAIT", 秒數)` | 原地等 |
+
+指令完成後，那台貨車會再出現在 `advance()` 的回傳裡。實際裝卸量以完成當下的站上車數、空位和車上載量為準。「開到某站」「裝滿」這類高階動作，請在環境外面組合。`control.next_edge(world, 從, 到)` 給出最短路的下一條路段，`control.simple_rule` 是一個完整的例子。
+
+決策是非同步的：4 台貨車在不同時刻需要指令，只有空下來的那台會被問到。
+
+## 5. 需求格式與資料
+
+需求是一份事先產生好的 CSV，一位學生一列，環境本身不產生需求：
+
+```
+t_s,origin_lat,origin_lon,dest_lat,dest_lon,kind,patience_s,from_outside,to_outside
+```
+
+欄位說明與檢查規則在 `sim/demand.py` 開頭。大環境的預設需求是空的。
+
+`examples/demand_sample_0700-2000.csv` 是一天的範例需求，07:00–20:00 共 27,978 位學生，其中 5,747 位從範圍外騎進來、6,661 位騎出範圍。它的來源和限制：
+
+- 由組員以 2025 年 3 月上課平日的票證與快照估計的需求模型抽樣而來，屬於**暫用需求**。
+- 起點、終點都放在站點座標上；時間在每個整點小時內均勻分布；三種應對類型各 1/3，`wait` 的耐心是 180 秒；範圍外的進出點是站點往外框最近一邊的投影。這些都是假設。
+- 搭配 `examples/bikes0_2025-03-24_0700.json`，這是 2025-03-24 07:00 前最後一筆快照的可借車數，共 681 輛。`sim/data/` 的預設初始車數是 2025-05-13 午夜，共 471 輛。
+
+## 6. 成本與 reward（環境外面）
+
+環境只記錄事實。每位學生有 `walked_m`（走路公尺）、`waited_s`（等待秒數）、`ridden_m`，每台貨車有 `meters`（行駛公尺）和 `moved`（裝卸輛次）。
+
+### 6.1 成本
+
+```python
+cost = sum(s.walked_m + s.waited_s * w.cfg.walk_mps for s in w.students)
+```
+
+學生總走路公尺，加上等待秒數換算成走路公尺，等待 1 秒和走 1 秒一樣。所有學生都算，包括一路走到終點的人。貨車里程不算進學生成本，需要時另外加。
+
+計時細節：走路的成本在開始走時就記下，等待的成本在等完時才記下。整天加總不受影響，但在一天中間切開比較時要注意。
+
+### 6.2 和「不調度」比較
+
+同一份需求、同一份初始車數，再跑一次全部貨車不動的世界（`control.no_dispatch`）：
+
+```
+省下的成本 = cost(不調度) − cost(策略)
+```
+
+每天的需求量差很多，直接比成本會被「今天剛好人多」淹沒，所以一律用這個差值，或用它除以 cost(不調度) 的百分比。
+
+### 6.3 我們訓練 RL 時用的 reward
+
+- **決策**：一台貨車空下來時，選一個可停靠的站開過去；到站後，有載車且站有空位就卸光，空車且站有車就裝滿，都不行就等 60 秒。
+- **影子世界**：每回合開始時，用同一份需求建一個不調度的世界，跟著主世界推進到每個決策時刻。
+- **reward**：貨車 i 從第 k 次決策到第 k+1 次決策之間，
+
+  ```
+  r = −[(C(t_{k+1}) − C(t_k)) − (C0(t_{k+1}) − C0(t_k))] × 1e-4
+  ```
+
+  C 是主世界到該時刻的累計成本，C0 是影子世界的。也就是「這段時間比什麼都不做多省了多少」。一台貨車整天的 reward 加總 = −(C_end − C0_end) × 1e-4。影子成本和貨車動作無關，所以不改變哪一套策略最好，只降低雜訊。
+- **折扣**：按經過的秒數打折，γ^Δt，半衰期 1 小時。貨車的決策間隔長短不一，按次數打折會讓不同動作的未來權重不一致。
+
+訓練程式不在這個 repo。
+
+## 7. 已知限制
+
+- 範例需求是暫用需求，鄰站溢出、滿站改還、官方調度的影響都還沒從估計中剔除。
+- 不介入調度站點名單、裝卸固定時間 60 秒、貨車出發位置都是暫定值。
+- 公館 1、4 號出口在羅斯福路對面，貨車要繞很遠（1 號出口直線 34 m，開車 1,582 m）。
+- 學生的應對類型比例、耐心、順路繞路上限都是假設，尚未從資料估計。
 
 ## 資料授權
 
