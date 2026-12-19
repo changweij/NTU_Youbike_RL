@@ -75,6 +75,17 @@ def test_every_node_reachable_from_trucks_and_back():
         assert reach(cfg, v.node, backward=True) == every
 
 
+def test_exit_xy_on_nearest_side_of_frame():
+    # 往最近的一邊垂直投影：只動一個座標，落在 79 站外框外 400 m 的框上，而且沒有更近的邊。
+    sts = ntu.config().stations
+    xs, ys = zip(*(st.xy for st in sts))
+    sides = ((0, min(xs) - 400), (0, max(xs) + 400), (1, min(ys) - 400), (1, max(ys) + 400))
+    for st in sts:
+        moved = [k for k in (0, 1) if st.exit_xy[k] != st.xy[k]]
+        assert len(moved) == 1 and (moved[0], st.exit_xy[moved[0]]) in sides, st.name
+        assert abs(st.exit_xy[moved[0]] - st.xy[moved[0]]) == min(abs(st.xy[k] - v) for k, v in sides), st.name
+
+
 def test_bikes0_within_docks():
     cfg = ntu.config()
     assert all(0 <= b <= st.capacity for b, st in zip(cfg.bikes0, cfg.stations))

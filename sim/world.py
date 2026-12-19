@@ -5,7 +5,9 @@
 時間單位是秒，從第 0 天午夜起連續累計（第 1 天 08:00 是 86400 + 28800），不會在 86400 歸零。
 距離單位是公尺。
 
+需求是站到站：學生的起點、終點都是站的編號（或 OUTSIDE），位置就是那一站的座標。
 範圍外是一個虛擬的站 OUTSIDE，不在 cfg.stations 裡，車和空位都無限。
+OUTSIDE 的位置由另一端的站決定，是那一站的 exit_xy（學生騎車進出範圍的位置）。
 從範圍外騎進來的學生在 OUTSIDE 借車；騎出範圍的學生在 OUTSIDE 還車。
 車數守恆：total_bikes() == 初始站上車數 + 初始貨車載量 + bikes_in - bikes_out。
 """
@@ -15,7 +17,12 @@ import heapq
 import math
 from dataclasses import dataclass, field
 
-# 學生的應對類型
+import numpy as np
+
+# 學生怎麼選站（Config.riders）
+FASTEST = "fastest"   # 選預估總通勤時間最短的方案（使用者 2026-12-19 決定，預設）
+ON_WAY = "on_way"     # 2026-12-19 以前的順路規則，只用來重現舊結果
+# 學生的應對類型，只有 ON_WAY 用得到
 SEQUENTIAL, WAIT, APP = "sequential", "wait", "app"
 # 學生的狀態
 WAITING, WALKING, RIDING, DONE = "waiting", "walking", "riding", "done"
@@ -47,6 +54,7 @@ class Station:
     xy: tuple
     node: int | None   # 調度車停靠的路網節點；None 是不介入調度站點，貨車不能在這裡裝卸
     capacity: int
+    exit_xy: tuple | None = None   # 往來這一站的學生從哪裡進出範圍；None：這一站沒有範圍外進出
 
 
 @dataclass(frozen=True)
@@ -69,12 +77,10 @@ class VehicleStart:
 @dataclass(frozen=True)
 class StudentSpec:
     t: float
-    origin: tuple
-    dest: tuple
+    origin: int    # 站的編號；OUTSIDE：騎車從範圍外進來，出現時已經在騎車
+    dest: int      # 站的編號；OUTSIDE：騎出範圍，借到車就騎到離開範圍的位置
     kind: str
     patience_s: float = 0.0
-    from_outside: bool = False   # 騎車從範圍外進來：origin 是進入範圍的位置，出現時已經在騎車
-    to_outside: bool = False     # 騎出範圍：dest 是離開範圍的位置，借到車就騎到 dest 離開
 
 
 @dataclass(frozen=True)
@@ -90,12 +96,15 @@ class Config:
     walk_mps: float = 1.2
     ride_mps: float = 4.0
     detour_factor: float = 1.3     # 直線距離乘這個係數當作實際距離
-    detour_limit_m: float = 150.0  # 「順路」最多可以多繞幾公尺
+    detour_limit_m: float = 150.0  # 「順路」最多可以多繞幾公尺，只有 ON_WAY 用得到
+    riders: str = FASTEST
 
 
 @dataclass
 class Student:
     spec: StudentSpec
+    origin_xy: tuple = None
+    dest_xy: tuple = None
     state: str = WALKING
     pos: tuple = None
     behavior: str = None
@@ -126,12 +135,30 @@ class Vehicle:
     moved: int = 0
 
 
+class _Geo:
+    """各站之間的騎車秒數，以及任一點到各站的公尺數。只跟設定有關，複製世界時共用同一份。"""
+
+    def __init__(self, cfg: Config):
+        self.k = cfg.detour_factor
+        self.x, self.y = np.array([st.xy for st in cfg.stations], dtype=float).reshape(-1, 2).T
+        self.capacity = np.array([st.capacity for st in cfg.stations])
+        self.ride_s = np.array([self.meters(st.xy) for st in cfg.stations]) / cfg.ride_mps
+
+    def meters(self, p):
+        return self.k * np.hypot(self.x - p[0], self.y - p[1])
+
+    def __deepcopy__(self, memo):
+        return self
+
+
 class World:
     def __init__(self, cfg: Config, demand):
         self.cfg = cfg
         self.t = cfg.t0
         self.bikes = list(cfg.bikes0)
         self.waiting = [[] for _ in cfg.stations]
+        self.inbound = [0] * len(cfg.stations)   # 正騎去各站還車的人數
+        self._geo = _Geo(cfg)
         vtypes = {vt.name: vt for vt in cfg.vehicle_types}
         if any(v.vtype not in vtypes for v in cfg.vehicles):
             raise ValueError("unknown vehicle type")
@@ -150,6 +177,8 @@ class World:
         self._seq = 0
         self._check_config()
         for i, s in enumerate(self.students):
+            s.origin_xy = self._place(s.spec.origin, s.spec.dest)
+            s.dest_xy = self._place(s.spec.dest, s.spec.origin)
             self._push(s.spec.t, "appear", i)
 
     # ---------- 外部介面 ----------
@@ -226,6 +255,10 @@ class World:
     def dist(self, a, b):
         return self.cfg.detour_factor * math.hypot(a[0] - b[0], a[1] - b[1])
 
+    def _place(self, s, other):
+        """站 s 的座標；s 是 OUTSIDE 時，是另一端 other 的 exit_xy。"""
+        return self.cfg.stations[other].exit_xy if s == OUTSIDE else self.cfg.stations[s].xy
+
     # ---------- 事件迴圈 ----------
 
     def _push(self, t, kind, a, b=None):
@@ -244,10 +277,10 @@ class World:
 
     def _on_appear(self, i, _):
         stu = self.students[i]
-        stu.pos = stu.spec.origin
+        stu.pos = stu.origin_xy
         stu.behavior = stu.spec.kind
         self._log("appear", student=i)
-        if not stu.spec.from_outside:
+        if stu.spec.origin != OUTSIDE:
             self._go_next(i)
             return
         stu.state = RIDING
@@ -263,7 +296,7 @@ class World:
     def _next_station(self, stu, need_bike):
         best = None
         for s, st in enumerate(self.cfg.stations):
-            if s in stu.tried or not self._on_way(stu.pos, stu.spec.dest, s):
+            if s in stu.tried or not self._on_way(stu.pos, stu.dest_xy, s):
                 continue
             if need_bike and self.bikes[s] == 0:
                 continue
@@ -272,8 +305,41 @@ class World:
                 best = (key, s)
         return None if best is None else best[1]
 
+    def _open_docks(self):
+        """可以選來還車的站：空位扣掉正騎去那裡的人還有剩。每一站都不剩時，只看當下的空位。"""
+        free = self._geo.capacity - self.bikes
+        unclaimed = free > self.inbound
+        return unclaimed if unclaimed.any() else free > 0
+
+    def _fastest(self, stu):
+        """預估總通勤時間最短的借車站；直接走到終點最快時回傳 None。一樣快時走路優先，再來是編號小的站。
+
+        撲空後重新選時，如果已經花掉的時間加上新方案，不比一開始就直接走快，也回傳 None。
+        """
+        c, g = self.cfg, self._geo
+        to_dest = g.meters(stu.dest_xy)
+        if stu.spec.dest == OUTSIDE:
+            after = to_dest / c.ride_mps
+        else:
+            after = np.where(self._open_docks(), g.ride_s + to_dest / c.walk_mps, np.inf).min(axis=1)
+        total = np.where(np.array(self.bikes) > 0, g.meters(stu.pos) / c.walk_mps + after, np.inf)
+        s = int(total.argmin())
+        if total[s] >= self.dist(stu.pos, stu.dest_xy) / c.walk_mps - 1e-9:
+            return None
+        spent = self.t - stu.spec.t
+        if spent > 0 and spent + total[s] >= self.dist(stu.origin_xy, stu.dest_xy) / c.walk_mps:
+            return None
+        return s
+
     def _go_next(self, i):
         stu = self.students[i]
+        if self.cfg.riders == FASTEST:
+            s = self._fastest(stu)
+            if s is None:
+                self._walk(i, stu.dest_xy, "arrive_dest", None)
+            else:
+                self._walk(i, self.cfg.stations[s].xy, "arrive_station", s)
+            return
         s = None
         if stu.behavior == APP:
             s = self._next_station(stu, need_bike=True)
@@ -282,7 +348,7 @@ class World:
         if s is None:
             s = self._next_station(stu, need_bike=False)
         if s is None:
-            self._walk(i, stu.spec.dest, "arrive_dest", None)
+            self._walk(i, stu.dest_xy, "arrive_dest", None)
         else:
             self._walk(i, self.cfg.stations[s].xy, "arrive_station", s)
 
@@ -299,11 +365,15 @@ class World:
         stu.tried.add(s)
         if self.bikes[s] > 0 and self._borrow(i, s):
             return
+        if self.cfg.riders == FASTEST:
+            self._log("no_bike", student=i, station=s)
+            self._go_next(i)
+            return
         if self._choose_return(stu) == s:
             # 就算這站有車，最近的可還站也是這站本身，騎車沒有意義：不等、不再找站，直接走到終點
             #（使用者 2026-12-03 決定）
             self._log("skip_ride", student=i, station=s)
-            self._walk(i, stu.spec.dest, "arrive_dest", None)
+            self._walk(i, stu.dest_xy, "arrive_dest", None)
             return
         if stu.behavior == WAIT and not stu.waited_once:
             stu.waited_once = True
@@ -338,19 +408,25 @@ class World:
         return r
 
     def _choose_return(self, stu):
-        if stu.spec.to_outside:
+        if stu.spec.dest == OUTSIDE:
             return OUTSIDE
+        if self.cfg.riders == FASTEST:
+            g = self._geo
+            total = np.where(self._open_docks(), g.meters(stu.pos) / self.cfg.ride_mps
+                             + g.meters(stu.dest_xy) / self.cfg.walk_mps, np.inf)
+            s = int(total.argmin())
+            return None if total[s] == np.inf else s
         best = None
         for s, st in enumerate(self.cfg.stations):
             if self.bikes[s] >= st.capacity:
                 continue
-            key = (self.dist(st.xy, stu.spec.dest), s)
+            key = (self.dist(st.xy, stu.dest_xy), s)
             if best is None or key < best[0]:
                 best = (key, s)
         return None if best is None else best[1]
 
     def _borrow(self, i, s):
-        """站 s 有車時嘗試借車。最近的可還站就是 s 本身時，騎車沒有意義，不借，回傳 False。"""
+        """站 s 有車時借車。選到的還車站就是 s 本身時，騎車沒有意義，不借，直接走到終點。"""
         stu = self.students[i]
         self.bikes[s] -= 1
         r = self._choose_return(stu)
@@ -358,7 +434,7 @@ class World:
             self.bikes[s] += 1
             stu.state = WALKING
             self._log("skip_ride", student=i, station=s)
-            self._walk(i, stu.spec.dest, "arrive_dest", None)
+            self._walk(i, stu.dest_xy, "arrive_dest", None)
             return True
         stu.state = RIDING
         stu.borrow_station, stu.borrow_t = s, self.t
@@ -369,9 +445,11 @@ class World:
     def _ride(self, i, r):
         """從目前位置騎到還車站 r；r 是 OUTSIDE 時騎到終點，離開範圍。"""
         stu = self.students[i]
-        target = stu.spec.dest if r == OUTSIDE else self.cfg.stations[r].xy
+        target = stu.dest_xy if r == OUTSIDE else self.cfg.stations[r].xy
         d = self.dist(stu.pos, target)
         stu.ridden_m += d
+        if r != OUTSIDE:
+            self.inbound[r] += 1
         self._push(self.t + d / self.cfg.ride_mps, "arrive_return", i, r)
 
     def _on_arrive_return(self, i, r):
@@ -382,6 +460,7 @@ class World:
             self._log("exit", student=i)
             self._on_arrive_dest(i, None)
             return
+        self.inbound[r] -= 1
         stu.pos = self.cfg.stations[r].xy
         if self.bikes[r] < self.cfg.stations[r].capacity:
             self.bikes[r] += 1
@@ -389,7 +468,7 @@ class World:
             self._log("return", student=i, station=r, bikes=self.bikes[r])
             stu.state = WALKING
             self._serve_waiting(r)
-            self._walk(i, stu.spec.dest, "arrive_dest", None)
+            self._walk(i, stu.dest_xy, "arrive_dest", None)
             return
         self._log("full", student=i, station=r)
         self._ride(i, self._return_or_raise(i))   # app 是即時的：當下有空位的站都看得到
@@ -404,7 +483,7 @@ class World:
 
     def _on_arrive_dest(self, i, _):
         stu = self.students[i]
-        stu.pos = stu.spec.dest
+        stu.pos = stu.dest_xy
         stu.state = DONE
         stu.done_t = self.t
         self._log("done", student=i)
@@ -453,6 +532,8 @@ class World:
             raise ValueError("t0 must be <= t1")
         if not (c.walk_mps > 0 and c.ride_mps > 0 and c.detour_factor > 0):
             raise ValueError("speeds and detour_factor must be positive")
+        if c.riders not in (FASTEST, ON_WAY):
+            raise ValueError(f"unknown riders rule {c.riders!r}")
         names = [vt.name for vt in c.vehicle_types]
         for v in c.vehicles:
             if v.vtype not in names:
@@ -486,5 +567,10 @@ class World:
                 raise ValueError("student appears outside [t0, t1]")
             if s.spec.patience_s < 0:
                 raise ValueError("patience must be >= 0")
-            if s.spec.from_outside and s.spec.to_outside:
+            ends = (s.spec.origin, s.spec.dest)
+            if not all(isinstance(e, int) and (e == OUTSIDE or 0 <= e < len(c.stations)) for e in ends):
+                raise ValueError(f"student origin and dest must be station indices or OUTSIDE, got {ends}")
+            if ends == (OUTSIDE, OUTSIDE):
                 raise ValueError("a student cannot both come from and go to outside")
+            if OUTSIDE in ends and c.stations[max(ends)].exit_xy is None:
+                raise ValueError(f"station {max(ends)} has no exit_xy, so nobody can enter or leave through it")

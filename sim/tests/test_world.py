@@ -10,8 +10,8 @@ import os
 import random
 import tempfile
 
-from sim import control, demand, geo, observe, small
-from sim.world import (APP, OUTSIDE, AllDocksFull, SEQUENTIAL, WAIT, Config, Edge, Station, StudentSpec,
+from sim import control, demand, observe, small
+from sim.world import (APP, FASTEST, ON_WAY, OUTSIDE, AllDocksFull, SEQUENTIAL, WAIT, Config, Edge, Station, StudentSpec,
                        VehicleStart, VehicleType, World)
 
 
@@ -82,22 +82,24 @@ def test_all_students_done():
 
 # ---------- 手算的例子 ----------
 
-def tiny(bikes0, students, caps=(2, 2)):
-    """兩站相距 100 公尺：A (0,0)、B (100,0)。繞路係數 1、走路 1 m/s、騎車 4 m/s。"""
+def tiny(bikes0, students, caps=(2, 2), exits=(None, None), riders=ON_WAY):
+    """兩站相距 100 公尺：A (0,0)、B (100,0)。繞路係數 1、走路 1 m/s、騎車 4 m/s。exits 是兩站的 exit_xy。
+
+    預設用舊的順路規則：下面的手算例子是照那套規則寫的。新規則的例子在「選最快」那一節。"""
     cfg = Config(
         nodes=((0, 0), (100, 0)), edges=(Edge(0, 1, 100.0),),
-        stations=(Station("A", (0, 0), 0, caps[0]), Station("B", (100, 0), 1, caps[1])),
+        stations=(Station("A", (0, 0), 0, caps[0], exits[0]), Station("B", (100, 0), 1, caps[1], exits[1])),
         bikes0=bikes0,
         vehicle_types=(VehicleType("truck", 5, 10.0, 60.0, 15.0),),
         vehicles=(VehicleStart("truck", 0, 0),),
-        t0=0.0, t1=1000.0, walk_mps=1.0, ride_mps=4.0, detour_factor=1.0, detour_limit_m=50.0,
+        t0=0.0, t1=1000.0, walk_mps=1.0, ride_mps=4.0, detour_factor=1.0, detour_limit_m=50.0, riders=riders,
     )
     return World(cfg, students)
 
 
 def test_hand_borrow_at_origin():
-    # 起點就在 A，A 有車：借車，還到離終點最近的 B，騎 100 m 花 25 s。
-    w = control.run(tiny((1, 0), [StudentSpec(0.0, (0, 0), (100, 0), SEQUENTIAL)]), control.no_dispatch)
+    # A 有車：借車，還到終站 B，騎 100 m 花 25 s。
+    w = control.run(tiny((1, 0), [StudentSpec(0.0, 0, 1, SEQUENTIAL)]), control.no_dispatch)
     s = w.students[0]
     assert (s.borrow_station, s.return_station) == (0, 1)
     assert (s.walked_m, s.ridden_m, s.waited_s) == (0.0, 100.0, 0.0)
@@ -107,7 +109,7 @@ def test_hand_borrow_at_origin():
 
 def test_hand_no_bike_walks_all_the_way():
     # 兩站都沒車：試 A、再試 B（都順路），最後走到終點，總共走 100 m，沒有騎車。
-    w = control.run(tiny((0, 0), [StudentSpec(0.0, (0, 0), (100, 0), SEQUENTIAL)]), control.no_dispatch)
+    w = control.run(tiny((0, 0), [StudentSpec(0.0, 0, 1, SEQUENTIAL)]), control.no_dispatch)
     s = w.students[0]
     assert s.borrow_t is None and s.state == "done"
     assert s.walked_m == 100.0 and s.done_t == 100.0
@@ -116,8 +118,8 @@ def test_hand_no_bike_walks_all_the_way():
 
 def test_hand_wait_then_served_by_return():
     # 甲在 A 等（A 沒車），乙在 t=10 從 B 騎到 A 還車（25 s 後到），甲立刻借走。
-    studs = [StudentSpec(0.0, (0, 0), (100, 0), WAIT, patience_s=300.0),
-             StudentSpec(10.0, (100, 0), (0, 0), SEQUENTIAL)]
+    studs = [StudentSpec(0.0, 0, 1, WAIT, patience_s=300.0),
+             StudentSpec(10.0, 1, 0, SEQUENTIAL)]
     w = control.run(tiny((0, 1), studs), control.no_dispatch)
     a, b = w.students
     assert b.return_station == 0 and b.return_t == 35.0
@@ -127,7 +129,7 @@ def test_hand_wait_then_served_by_return():
 
 def test_hand_wait_timeout_then_walk():
     # 甲在 A 等 30 s 沒車，改成一站一站試：B 也沒車，走到終點。
-    studs = [StudentSpec(0.0, (0, 0), (100, 0), WAIT, patience_s=30.0)]
+    studs = [StudentSpec(0.0, 0, 1, WAIT, patience_s=30.0)]
     w = control.run(tiny((0, 0), studs), control.no_dispatch)
     s = w.students[0]
     assert s.waited_s == 30.0 and s.walked_m == 100.0 and s.done_t == 130.0
@@ -135,7 +137,7 @@ def test_hand_wait_timeout_then_walk():
 
 def test_hand_found_bike_but_riding_pointless():
     # B 滿了：A 借走一輛後，唯一有空位的就是 A 本身，騎車沒有意義，所以不借，直接走到終點。
-    studs = [StudentSpec(0.0, (0, 0), (100, 0), APP)]
+    studs = [StudentSpec(0.0, 0, 1, APP)]
     w = control.run(tiny((1, 1), studs, caps=(1, 1)), control.no_dispatch)
     s = w.students[0]
     assert s.borrow_t is None and s.walked_m == 100.0
@@ -145,8 +147,8 @@ def test_hand_found_bike_but_riding_pointless():
 def test_hand_full_return_goes_elsewhere():
     # 甲、乙同時在 A 借車，都選 B（B 只有 1 個空位）。t=25 甲先還，乙發現 B 滿了，
     # 看 app 改還 A，騎回 A（t=50），再走 100 m 到終點（t=150）。
-    studs = [StudentSpec(0.0, (0, 0), (100, 0), SEQUENTIAL),
-             StudentSpec(0.0, (0, 0), (100, 0), SEQUENTIAL)]
+    studs = [StudentSpec(0.0, 0, 1, SEQUENTIAL),
+             StudentSpec(0.0, 0, 1, SEQUENTIAL)]
     w = control.run(tiny((2, 0), studs, caps=(3, 1)), control.no_dispatch)
     a, b = w.students
     assert a.return_station == 1 and a.done_t == 25.0
@@ -195,7 +197,7 @@ def test_observation_layer():
 
 def test_full_return_rechecks_app_live():
     # 審查找到的情境：X 在 R1 遇到滿站改去 R2；途中 R1 有人借走一輛空出一格；
-    # X 在 R2 又遇到滿站，即時的 app 會顯示 R1 有空位，所以騎回 R1（離終點 10 m）。
+    # X 在 R2 又遇到滿站，即時的 app 會顯示 R1 有空位，所以騎回終站 R1。
     stations = (Station("O", (0, 0), 0, 5), Station("R1", (1000, 0), 1, 1),
                 Station("R2", (1000, 100), 2, 1), Station("R3", (0, 100), 3, 5))
     cfg = Config(nodes=((0, 0), (1000, 0), (1000, 100), (0, 100)),
@@ -203,15 +205,15 @@ def test_full_return_rechecks_app_live():
                  stations=stations, bikes0=(3, 0, 0, 0),
                  vehicle_types=(VehicleType("truck", 5, 10.0, 60.0, 15.0),),
                  vehicles=(VehicleStart("truck", 3, 0),), t0=0.0, t1=3000.0,
-                 walk_mps=1.0, ride_mps=4.0, detour_factor=1.0, detour_limit_m=50.0)
-    dem = [StudentSpec(0.0, (0, 0), (1000, -10), SEQUENTIAL),
-           StudentSpec(5.0, (0, 0), (1010, 0), SEQUENTIAL),
-           StudentSpec(10.0, (0, 0), (1000, 110), SEQUENTIAL),
-           StudentSpec(265.0, (1000, 0), (0, -10), SEQUENTIAL)]
+                 walk_mps=1.0, ride_mps=4.0, detour_factor=1.0, detour_limit_m=50.0, riders=ON_WAY)
+    dem = [StudentSpec(0.0, 0, 1, SEQUENTIAL),
+           StudentSpec(5.0, 0, 1, SEQUENTIAL),
+           StudentSpec(10.0, 0, 2, SEQUENTIAL),
+           StudentSpec(265.0, 1, 0, SEQUENTIAL)]
     w = control.run(World(cfg, dem), control.no_dispatch)
     x = w.students[1]
     assert x.return_station == 1 and x.return_t == 305.0
-    assert x.walked_m == 10.0 and x.ridden_m == 1200.0   # O→R1 1000、R1→R2 100、R2→R1 100
+    assert x.walked_m == 0.0 and x.ridden_m == 1200.0   # O→R1 1000、R1→R2 100、R2→R1 100
 
 
 def test_snapshots_match_true_counts():
@@ -268,7 +270,7 @@ def test_more_invalid_commands_and_configs():
     except ValueError:
         pass
     for bikes0, studs in (((3, 0), []),                                   # 3 輛車只有 2+... 個柱位
-                          ((0, 0), [StudentSpec(0.0, (0, 0), (1, 0), SEQUENTIAL, -1.0)])):
+                          ((0, 0), [StudentSpec(0.0, 0, 1, SEQUENTIAL, -1.0)])):
         try:
             tiny(bikes0, studs, caps=(2, 0))
             raise AssertionError("bad config should raise")
@@ -291,54 +293,69 @@ def test_no_commands_after_t1():
 
 def test_same_second_supply_first():
     # 甲在 A 等，耐心剛好到期的那一秒，乙在 A 還車：先處理還車，甲借到車（不是先放棄）。
-    studs = [StudentSpec(0.0, (0, 0), (100, 0), WAIT, patience_s=35.0),
-             StudentSpec(10.0, (100, 0), (0, 0), SEQUENTIAL)]
+    studs = [StudentSpec(0.0, 0, 1, WAIT, patience_s=35.0),
+             StudentSpec(10.0, 1, 0, SEQUENTIAL)]
     w = control.run(tiny((0, 1), studs), control.no_dispatch)
     a = w.students[0]
     assert a.borrow_station == 0 and a.borrow_t == 35.0 and a.waited_s == 35.0
 
 
 def test_no_waiting_for_a_bike_nobody_would_ride():
-    # 審查找到的情境：A 是離終點最近的站。A 沒車時，先等再走型的學生不該等，直接走到終點；
-    # 結果要和 A 有車時一樣（有車時也是 skip_ride 直接走）。
-    stu = [StudentSpec(0.0, (0, 0), (-60, 0), WAIT, patience_s=120.0)]
-    empty = control.run(tiny((0, 0), stu), control.no_dispatch).students[0]
-    one = control.run(tiny((1, 0), stu), control.no_dispatch).students[0]
-    assert empty.waited_s == 0.0 and empty.walked_m == one.walked_m == 60.0
-    assert empty.done_t == one.done_t == 60.0
+    # 審查找到的情境：終站 B 滿了，A 是離終站最近、有空位的站。A 沒車時，先等再走型的學生不該等，
+    # 直接走到終站；結果要和 A 有車時一樣（有車時也是 skip_ride 直接走）。
+    stu = [StudentSpec(0.0, 0, 1, WAIT, patience_s=120.0)]
+    empty = control.run(tiny((0, 1), stu, caps=(2, 1)), control.no_dispatch).students[0]
+    one = control.run(tiny((1, 1), stu, caps=(2, 1)), control.no_dispatch).students[0]
+    assert empty.waited_s == 0.0 and empty.walked_m == one.walked_m == 100.0
+    assert empty.done_t == one.done_t == 100.0
+
+
+def test_bad_endpoints_raise():
+    # 座標、不存在的站、兩端都是範圍外、沒有 exit_xy 的站卻有範圍外進出：建立世界時就報錯。
+    for origin, dest in (((0, 0), (100, 0)), (0, 2), (-2, 0), (OUTSIDE, OUTSIDE), (OUTSIDE, 1), (1, OUTSIDE)):
+        try:
+            tiny((1, 0), [StudentSpec(0.0, origin, dest, SEQUENTIAL)])
+        except ValueError:
+            continue
+        raise AssertionError(f"{origin} -> {dest} should raise")
 
 
 # ---------- 範圍外進出 ----------
 
 def test_from_outside_rides_in_then_walks():
-    # 從 (-200,0) 騎進來，終點 (100,30)：離終點最近、有空位的是 B，騎 300 m 花 75 s，再走 30 m。
-    stu = StudentSpec(0.0, (-200, 0), (100, 30), SEQUENTIAL, from_outside=True)
-    w = control.run(tiny((0, 0), [stu]), control.no_dispatch)
+    # 終站 B 的 exit_xy 是 (-200,0)：從那裡騎 300 m 到 B，花 75 s。
+    stu = StudentSpec(0.0, OUTSIDE, 1, SEQUENTIAL)
+    w = control.run(tiny((0, 0), [stu], exits=(None, (-200, 0))), control.no_dispatch)
     s = w.students[0]
     assert (s.borrow_station, s.borrow_t, s.return_station, s.return_t) == (OUTSIDE, 0.0, 1, 75.0)
-    assert (s.ridden_m, s.walked_m, s.waited_s, s.done_t) == (300.0, 30.0, 0.0, 105.0)
+    assert (s.ridden_m, s.walked_m, s.waited_s, s.done_t) == (300.0, 0.0, 0.0, 75.0)
     assert w.bikes == [0, 1] and (w.bikes_in, w.bikes_out) == (1, 0) and conserved(w)
     assert observe.tickets(w) == [(0, "範圍外", 0, "B", 75)]
     assert {r[1] for r in observe.snapshots(w)} == {"A", "B"}
     assert observe.totals(w)["bikes_in"] == 1
+    # B 滿了：騎 200 m 到 A 還車（t=50），再走 100 m 到終站 B（t=150）。
+    w = control.run(tiny((0, 1), [stu], caps=(2, 1), exits=(None, (-200, 0))), control.no_dispatch)
+    s = w.students[0]
+    assert (s.return_station, s.ridden_m, s.walked_m, s.done_t) == (0, 200.0, 100.0, 150.0)
 
 
 def test_every_dock_full_raises():
     # 兩站都滿。騎進來的人看 app 沒有空位：直接報錯（使用者 2026-12-11 決定）。
-    stu = StudentSpec(0.0, (-200, 0), (100, 0), SEQUENTIAL, from_outside=True)
+    exits = ((5, 0), (90, 0))
+    stu = StudentSpec(0.0, OUTSIDE, 1, SEQUENTIAL)
     try:
-        control.run(tiny((1, 1), [stu], caps=(1, 1)), control.no_dispatch)
+        control.run(tiny((1, 1), [stu], caps=(1, 1), exits=exits), control.no_dispatch)
     except AllDocksFull:
         pass
     else:
         raise AssertionError("expected AllDocksFull")
     # 範圍內騎到滿站、其他站也都滿：同樣報錯。學生 0 在 A 借車要騎到 B（t=25 到）；
     # 途中兩位騎進來的人把 B（t=3.5）和 A（t=3.25）還滿。
-    dem = [StudentSpec(0.0, (0, 0), (300, 0), SEQUENTIAL),
-           StudentSpec(1.0, (90, 0), (100, 0), SEQUENTIAL, from_outside=True),
-           StudentSpec(2.0, (5, 0), (0, 0), SEQUENTIAL, from_outside=True)]
+    dem = [StudentSpec(0.0, 0, 1, SEQUENTIAL),
+           StudentSpec(1.0, OUTSIDE, 1, SEQUENTIAL),
+           StudentSpec(2.0, OUTSIDE, 0, SEQUENTIAL)]
     try:
-        control.run(tiny((1, 1), dem, caps=(1, 2)), control.no_dispatch)
+        control.run(tiny((1, 1), dem, caps=(1, 2), exits=exits), control.no_dispatch)
     except AllDocksFull:
         pass
     else:
@@ -346,21 +363,26 @@ def test_every_dock_full_raises():
 
 
 def test_to_outside_rides_out_without_walking():
-    # 從 (0,40) 走 40 m 到 A 借車，騎 300 m 到範圍邊界 (0,-300) 離開（t=40+75），之後不走路。
-    out = StudentSpec(0.0, (0, 40), (0, -300), SEQUENTIAL, to_outside=True)
-    w = control.run(tiny((1, 0), [out]), control.no_dispatch)
+    # 在 A 借車，騎 300 m 到 A 的 exit_xy (0,-300) 離開（t=75），之後不走路。
+    out = StudentSpec(0.0, 0, OUTSIDE, SEQUENTIAL)
+    exits = ((0, -300), None)
+    w = control.run(tiny((1, 0), [out], exits=exits), control.no_dispatch)
     s = w.students[0]
-    assert (s.borrow_station, s.borrow_t, s.return_station, s.return_t) == (0, 40.0, OUTSIDE, 115.0)
-    assert (s.walked_m, s.ridden_m, s.done_t, s.state) == (40.0, 300.0, 115.0, "done")
+    assert (s.borrow_station, s.borrow_t, s.return_station, s.return_t) == (0, 0.0, OUTSIDE, 75.0)
+    assert (s.walked_m, s.ridden_m, s.done_t, s.state) == (0.0, 300.0, 75.0, "done")
     assert w.bikes == [0, 0] and (w.bikes_in, w.bikes_out) == (0, 1) and conserved(w)
     assert observe.tickets(w) == [(0, "A", 0, "範圍外", 75)]
-    # 同一位學生如果終點在範圍內：A 本身就是離終點最近的可還站，騎車沒有意義，直接走 300 m。
-    inside = control.run(tiny((1, 0), [dataclasses.replace(out, to_outside=False)]), control.no_dispatch)
-    assert inside.students[0].borrow_t is None and inside.students[0].walked_m == 340.0
-    # 一路都借不到車：走到範圍邊界，不放棄，也沒有車騎出去。
-    none = control.run(tiny((0, 0), [out]), control.no_dispatch)
-    assert none.students[0].walked_m == 340.0 and none.students[0].done_t == 340.0
+    # 一路都借不到車：走到 exit_xy，不放棄，也沒有車騎出去。
+    none = control.run(tiny((0, 0), [out], exits=exits), control.no_dispatch)
+    assert none.students[0].walked_m == 300.0 and none.students[0].done_t == 300.0
     assert none.bikes_out == 0
+
+
+def small_with_exits():
+    """小環境，每站都補上 exit_xy：站往南 300 公尺。"""
+    cfg = small.config()
+    return small.config(stations=tuple(dataclasses.replace(st, exit_xy=(st.xy[0], st.xy[1] - 300))
+                                       for st in cfg.stations))
 
 
 def mixed_demand(seed, n=60):
@@ -373,17 +395,16 @@ def mixed_demand(seed, n=60):
     for k in range(n):
         out.append(StudentSpec(
             t=7 * 3600 + rng.uniform(0, 7200),
-            origin=(rng.uniform(-150, 300), rng.uniform(-100, 900)),
-            dest=(rng.uniform(-150, 300), rng.uniform(-100, 900)),
-            kind=rng.choice((SEQUENTIAL, WAIT, APP)), patience_s=rng.choice((0.0, 60.0, 180.0)),
-            from_outside=k % 6 == 0, to_outside=k % 6 == 1))
+            origin=OUTSIDE if k % 6 == 0 else rng.randrange(3),
+            dest=OUTSIDE if k % 6 == 1 else rng.randrange(3),
+            kind=rng.choice((SEQUENTIAL, WAIT, APP)), patience_s=rng.choice((0.0, 60.0, 180.0))))
     return out
 
 
 def test_conservation_with_outside_flows():
     for seed in range(3):
         dem = mixed_demand(seed)
-        w = World(small.config(), dem)
+        w = World(small_with_exits(), dem)
         t = w.t
         while not w.done:                      # 每秒停一次檢查，需要指令的車在那一秒拿到指令
             t += 1.0
@@ -392,12 +413,85 @@ def test_conservation_with_outside_flows():
             for i in w.ready():
                 w.command(i, control.simple_rule(w, i))
         assert all(s.state == "done" for s in w.students)
-        assert w.bikes_in == sum(s.from_outside for s in dem) == 10
+        assert w.bikes_in == sum(s.origin == OUTSIDE for s in dem) == 10
         exits = [s for s in w.students if s.return_station == OUTSIDE]
         assert w.bikes_out == len(exits) > 0
-        assert all(s.spec.to_outside for s in exits)
+        assert all(s.spec.dest == OUTSIDE for s in exits)
         assert sum(r[1] == "範圍外" for r in observe.tickets(w)) == 10
-        run_checked(World(small.config(), dem), random_policy(seed))
+        run_checked(World(small_with_exits(), dem), random_policy(seed))
+
+
+# ---------- 選最快（Config.riders = FASTEST） ----------
+
+def line(xs, bikes0, students, caps=None):
+    """各站排在一條直線上，走路 1 m/s、騎車 4 m/s、沒有貨車。"""
+    cfg = Config(nodes=((0, 0),), edges=(), bikes0=bikes0, vehicle_types=(), vehicles=(),
+                 stations=tuple(Station(str(x), (x, 0), None, c) for x, c in zip(xs, caps or [5] * len(xs))),
+                 t0=0.0, t1=1000.0, walk_mps=1.0, ride_mps=4.0, detour_factor=1.0)
+    return World(cfg, students)
+
+
+def finish(world):
+    assert world.advance() == [] and world.done
+    return world
+
+
+def test_fastest_goes_back_when_that_is_quicker():
+    # 起站沒車。往回 100 m 借車：100 + 1600/4 = 500 s；往前 300 m 借車：300 + 1200/4 = 600 s。
+    s = finish(line((0, -100, 300, 1500), (0, 1, 1, 0), [StudentSpec(0.0, 0, 3, APP)])).students[0]
+    assert (s.borrow_station, s.return_station, s.done_t) == (1, 3, 500.0)
+    # 往回的站也沒車：改成往前。
+    s = finish(line((0, -100, 300, 1500), (0, 0, 1, 0), [StudentSpec(0.0, 0, 3, APP)])).students[0]
+    assert (s.borrow_station, s.done_t) == (2, 600.0)
+
+
+def test_fastest_walks_when_no_bike_is_worth_it():
+    # 唯一有車的站在反方向 300 m：300 + 400/4 = 400 s，比走 100 s 慢，直接走。
+    s = finish(line((0, -300, 100), (0, 1, 0), [StudentSpec(0.0, 0, 2, WAIT, 180.0)])).students[0]
+    assert s.borrow_t is None and s.waited_s == 0.0 and s.done_t == 100.0
+
+
+def test_fastest_counts_riders_already_heading_to_a_dock():
+    # 終站只剩 1 個空位。第二個人出發時第一個人還在路上，所以他直接選旁邊那站，不會騎到滿站。
+    w = finish(line((0, 400, 440), (5, 0, 0), [StudentSpec(0.0, 0, 1, APP), StudentSpec(1.0, 0, 1, APP)], caps=(5, 1, 5)))
+    assert [s.return_station for s in w.students] == [1, 2]
+    assert not any(e["kind"] == "full" for e in w.log) and w.inbound == [0, 0, 0]
+
+
+def test_fastest_stops_chasing_when_not_worth_it():
+    # 兩人都去 50 m 外那台車，晚 1 秒的人撲空（已花 50 s）。再往回 100 m 還有一台：
+    # 100 + 390/4 = 197.5 s，比從這裡走 290 s 快，但加上已花的 50 s 超過一開始就走的 240 s，所以直接走。
+    dem = [StudentSpec(0.0, 0, 3, APP), StudentSpec(1.0, 0, 3, APP)]
+    w = finish(line((0, -50, -150, 240), (0, 1, 1, 0), dem))
+    a, b = w.students
+    assert a.borrow_station == 1 and b.borrow_t is None
+    assert [e["station"] for e in w.log if e["kind"] == "no_bike"] == [1]
+    assert b.walked_m == 50.0 + 290.0
+
+
+def test_fastest_matches_listing_every_plan():
+    rng = random.Random(0)
+    for _ in range(200):
+        xs = rng.sample(range(-500, 1500), 6)
+        caps = [rng.randint(1, 4) for _ in xs]
+        bikes = tuple(rng.choice((0, rng.randint(0, c))) for c in caps)
+        spec = StudentSpec(0.0, 0, 5, APP)
+        w = line(xs, bikes, [spec], caps)
+        walk = abs(xs[0] - xs[5])
+        plans = [abs(xs[0] - xs[a]) + abs(xs[a] - xs[b]) / 4 + abs(xs[b] - xs[5])
+                 for a in range(6) if bikes[a] for b in range(6) if bikes[b] < caps[b]]
+        best = min([walk] + plans)
+        assert abs(finish(w).students[0].done_t - best) < 1e-6, (xs, bikes, caps)
+
+
+def test_commute_time_adds_up():
+    # 抵達時刻 − 出現時刻 = 走路 + 等待 + 騎車的秒數，中間沒有漏記的時間。
+    for seed in range(5):
+        w = run_checked(World(small_with_exits(), mixed_demand(seed)), random_policy(seed))
+        c = w.cfg
+        assert w.cfg.riders == FASTEST and sum(w.inbound) == 0
+        for s in w.students:
+            assert abs(s.done_t - s.spec.t - (s.walked_m / c.walk_mps + s.waited_s + s.ridden_m / c.ride_mps)) < 1e-6
 
 
 # ---------- 單行道、不介入調度站點 ----------
@@ -438,7 +532,7 @@ def test_station_without_truck_stop():
                  bikes0=(0, 0, 3), vehicle_types=(VehicleType("truck", 5, 10.0, 60.0, 15.0),),
                  vehicles=(VehicleStart("truck", 0, 0),), t0=0.0, t1=1000.0,
                  walk_mps=1.0, ride_mps=4.0, detour_factor=1.0, detour_limit_m=50.0)
-    stu = [StudentSpec(0.0, (50, 50), (100, 10), SEQUENTIAL)]
+    stu = [StudentSpec(0.0, 2, 1, SEQUENTIAL)]
     w = World(cfg, stu)
     w.advance()
     for bad in (("LOAD", 2, 1), ("UNLOAD", 2, 1)):
@@ -466,54 +560,53 @@ def test_station_without_truck_stop():
 
 # ---------- 需求清單 ----------
 
+SNO = {"500101001": 0, "500101002": 1}
+
+
 def test_demand_csv_round_trip():
-    specs = [StudentSpec(115230.5, (120.25, -40.0), (-310.0, 655.125), APP),
-             StudentSpec(28800.0, (0.0, 0.0), (10.0, 20.0), WAIT, 180.0, from_outside=True),
-             StudentSpec(30000.0, (5.0, 5.0), (900.0, -1200.0), SEQUENTIAL, to_outside=True)]
+    specs = [StudentSpec(115230.5, 0, 1, APP),
+             StudentSpec(28800.0, OUTSIDE, 1, WAIT, 180.0),
+             StudentSpec(30000.0, 0, OUTSIDE, SEQUENTIAL)]
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "demand.csv")
-        demand.save_csv(specs, path)
-        back = demand.load_csv(path)
+        demand.save_csv(specs, path, SNO)
+        back = demand.load_csv(path, SNO)
         with open(path, encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
-    assert [s.t for s in back] == [28800.0, 30000.0, 115230.5]          # 依出現時刻排序
-    for a, b in zip(sorted(specs, key=lambda s: s.t), back):
-        assert (a.t, a.kind, a.patience_s, a.from_outside, a.to_outside) == \
-               (b.t, b.kind, b.patience_s, b.from_outside, b.to_outside)
-        for p, q in ((a.origin, b.origin), (a.dest, b.dest)):
-            assert abs(p[0] - q[0]) < 1e-6 and abs(p[1] - q[1]) < 1e-6
-    # 模擬器座標原點就是 geo 的 LAT0、LON0，寫出來的欄位是緯度、經度
-    r = next(r for r in rows if float(r["t_s"]) == 28800.0)
-    assert (float(r["origin_lat"]), float(r["origin_lon"])) == (geo.LAT0, geo.LON0)
-    assert (r["from_outside"], r["to_outside"]) == ("1", "0")
+    assert back == sorted(specs, key=lambda s: s.t)          # 依出現時刻排序
+    assert [(r["origin_sno"], r["dest_sno"]) for r in rows] == \
+           [("500101001", "500101002"), ("OUTSIDE", "500101002"), ("500101001", "OUTSIDE")]
 
 
 def test_demand_csv_reports_bad_line():
     header = ",".join(demand.COLUMNS)
-    good = "28800,25.0175,121.5375,25.0180,121.5380,app,0,0,0"
-    bad_rows = {"kind": "28800,25.0175,121.5375,25.0180,121.5380,bus,0,0,0",
-                "t_s": "8am,25.0175,121.5375,25.0180,121.5380,app,0,0,0",
-                "origin_lat": "28800,121.5375,25.0175,25.0180,121.5380,app,0,0,0",
-                "patience_s": "28800,25.0175,121.5375,25.0180,121.5380,wait,-5,0,0",
-                "to_outside": "28800,25.0175,121.5375,25.0180,121.5380,app,0,1,1",
-                "fields": "28800,25.0175,121.5375,25.0180,app,0,0,0"}
+    good = "28800,500101001,500101002,app,0"
+    bad_rows = {"kind": "28800,500101001,500101002,bus,0",
+                "t_s": "8am,500101001,500101002,app,0",
+                "origin_sno": "28800,25.0175,500101002,app,0",
+                "dest_sno": "28800,OUTSIDE,OUTSIDE,app,0",
+                "patience_s": "28800,500101001,500101002,wait,-5",
+                "fields": "28800,500101001,500101002,app"}
+    old_header = "t_s,origin_lat,origin_lon,dest_lat,dest_lon,kind,patience_s,from_outside,to_outside"
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "demand.csv")
         for field, row in bad_rows.items():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(f"{header}\n{good}\n{row}\n")
             try:
-                demand.load_csv(path)
-                raise AssertionError(f"{field} should raise")
+                demand.load_csv(path, SNO)
             except ValueError as ex:
                 assert "line 3" in str(ex) and field in str(ex), str(ex)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(f"t,origin_lat\n{good}\n")
+            else:
+                raise AssertionError(f"{field} should raise")
+        with open(path, "w", encoding="utf-8") as f:      # 舊的座標格式不再接受
+            f.write(f"{old_header}\n28800,25.0175,121.5375,25.0180,121.5380,app,0,0,0\n")
         try:
-            demand.load_csv(path)
-            raise AssertionError("bad header should raise")
+            demand.load_csv(path, SNO)
         except ValueError as ex:
             assert "line 1" in str(ex)
+        else:
+            raise AssertionError("bad header should raise")
 
 
 # ---------- 多天 ----------
@@ -528,7 +621,7 @@ def test_multi_day_runs_without_wrapping():
     assert times == [600.0 * k for k in range(len(times))] and times[-1] > 2 * 86400
     assert run_checked(World(days3, demand.empty()), control.simple_rule).t >= 3 * 86400.0
     # 第 2 天的學生和第 0 天的同一位學生走完全一樣的流程，只是時間晚兩天
-    late = [StudentSpec(2 * 86400.0, (0, 0), (100, 0), SEQUENTIAL)]
+    late = [StudentSpec(2 * 86400.0, 0, 1, SEQUENTIAL)]
     s = control.run(World(days3, late), control.no_dispatch).students[0]
     assert (s.borrow_station, s.return_station, s.done_t) == (0, 1, 2 * 86400.0 + 25.0)
 
