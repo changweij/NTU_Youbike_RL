@@ -1,12 +1,12 @@
 # NTU YouBike 調度模擬環境
 
-台大校園周邊 YouBike 2.0 的調度模擬環境。事件驅動、連續時間，只用 Python 標準函式庫。
+台大校園周邊 YouBike 2.0 的調度模擬環境。事件驅動、連續時間，只用 Python 和 numpy。
 
 它只模擬**世界怎麼演化**：學生怎麼借車、找站、等待、還車，貨車怎麼沿著真實路網開、在站點裝卸。觀測、動作空間和 reward **都不在環境裡**，由使用者在外面定義。第 6 節給出我們訓練時用的成本與 reward 做法。
 
 ## 1. 快速開始
 
-在 repo 根目錄執行，需要 Python 3.10 以上。
+在 repo 根目錄執行，需要 Python 3.10 以上和 numpy（`pip install numpy`）。
 
 ```python
 # 大環境：79 站、真實路網、4 台貨車，用附的一天範例需求跑 07:00–20:00
@@ -16,12 +16,12 @@ from sim.world import World
 
 bikes0 = tuple(json.load(open("examples/bikes0_2025-03-24_0700.json", encoding="utf-8"))["bikes0"])
 cfg = ntu.config(t0=7 * 3600, t1=20 * 3600, bikes0=bikes0)
-students = demand.load_csv("examples/demand_sample_0700-2000.csv")
+students = demand.load_csv("examples/demand_sample_0700-2000.csv", ntu.stations_by_sno())
 
 w = World(cfg, students)
 control.run(w, control.simple_rule)          # 或 control.no_dispatch
 print(observe.totals(w))
-print("成本", sum(s.walked_m + s.waited_s * cfg.walk_mps for s in w.students))
+print("平均通勤分鐘", sum(s.done_t - s.spec.t for s in w.students) / len(w.students) / 60)
 ```
 
 ```python
@@ -68,16 +68,17 @@ python3 -m sim.tests.test_ntu
 
 ### 3.2 學生
 
-每位學生有出現時刻、起點、終點、應對類型和耐心。
+每位學生有出現時刻、起站、終站。**學生一律選預估總通勤時間最短的方案，沒有隨機。**
 
-- **借車**：走到站，有車就借。沒車時依類型處理：
-  - `sequential`（一站一站試）：去下一個「順路」的站，順路的意思是繞路不超過 150 m；都沒有就走到終點。
-  - `wait`（先等再走）：在原站等到耐心用完，期間有人還車或貨車放車就借走；等不到就改成一站一站試。
-  - `app`（看 app）：直接去最近、app 顯示有車的順路站；到了沒車就改成一站一站試。
-- **台大沒有「放棄」**：一路都借不到車的學生，就走到終點。走的路和等的時間都會記下來。
-- **還車**：看 app，選離終點最近、有空位的站；到了滿了就再看一次。手上有車時範圍內每站都滿，會丟出 `AllDocksFull`。
-- **範圍外**：`from_outside` 的學生出現時已經在騎車，從進入點騎到還車站；`to_outside` 的學生借到車後騎到離開點，車離開範圍。
+- **選站**：看 app，比較「走去某站借車 → 騎到某站還車 → 走到終站」的每一種組合，以及「直接走到終站」，選總時間最短的。往回走比較快時，就會往回走。
+- **借車只看站上有幾台車**，不知道別人是不是正要去借，所以會撲空。
+- **還車會扣掉正騎去那站的人**，避免一群人搶同一個空位。真實的 app 不顯示這件事，這是假設。
+- **撲空**：從當下的位置重算。已花的時間加上新方案，不比一開始就直接走快，就直接走到終站，所以不會原地打轉。
+- **沒有「放棄」，也不原地等車**：借不到車的學生走到終站，走的時間照算。
+- 手上有車時範圍內每站都滿，會丟出 `AllDocksFull`。
+- **範圍外**：起站是 `OUTSIDE` 的學生出現時已經在騎車，從終站的 `exit_xy` 騎到還車站；終站是 `OUTSIDE` 的學生借到車後騎到起站的 `exit_xy`，車離開範圍。
 - 速度：走路 1.2 m/s，騎車 4.0 m/s。都是 `Config` 的參數。
+- 2026-12-19 以前的規則（順路繞路上限 150 m、三種應對類型）保留成 `Config.riders = "on_way"`，只用來重現舊結果。
 
 ### 3.3 貨車
 
@@ -94,7 +95,7 @@ python3 -m sim.tests.test_ntu
 ## 4. 介面
 
 ```python
-w = World(cfg, students)        # students：StudentSpec 串列，可用 demand.load_csv 讀
+w = World(cfg, students)        # students：StudentSpec 串列，可用 demand.load_csv(路徑, ntu.stations_by_sno()) 讀
 ready = w.advance()             # 處理事件，直到有貨車需要指令，回傳那些貨車的編號；全部結束時回傳 []
 w.command(i, cmd)               # 對貨車 i 下一個指令
 w.run_until(t)                  # 前進到時刻 t，需要指令的貨車留在原地
@@ -119,15 +120,17 @@ w.done                          # 所有事件都處理完了
 需求是一份事先產生好的 CSV，一位學生一列，環境本身不產生需求：
 
 ```
-t_s,origin_lat,origin_lon,dest_lat,dest_lon,kind,patience_s,from_outside,to_outside
+t_s,origin_sno,dest_sno,kind,patience_s
 ```
+
+起站、終站填站號，範圍外填 `OUTSIDE`。`kind` 和 `patience_s` 只有舊規則用得到，仍要填合法的值（例如 `app`、`0`）。
 
 欄位說明與檢查規則在 `sim/demand.py` 開頭。大環境的預設需求是空的。
 
 `examples/demand_sample_0700-2000.csv` 是一天的範例需求，07:00–20:00 共 27,978 位學生，其中 5,747 位從範圍外騎進來、6,661 位騎出範圍。它的來源和限制：
 
 - 由組員以 2025 年 3 月上課平日的票證與快照估計的需求模型抽樣而來，屬於**暫用需求**。
-- 起點、終點都放在站點座標上；時間在每個整點小時內均勻分布；三種應對類型各 1/3，`wait` 的耐心是 180 秒；範圍外的進出點是站點往外框最近一邊的投影。這些都是假設。
+- 起點、終點都是站；時間在每個整點小時內均勻分布；範圍外的進出點是站點往外框最近一邊的投影。這些都是假設。
 - 搭配 `examples/bikes0_2025-03-24_0700.json`，這是 2025-03-24 07:00 前最後一筆快照的可借車數，共 681 輛。`sim/data/` 的預設初始車數是 2025-05-13 午夜，共 471 輛。
 
 ## 6. 成本與 reward（環境外面）
@@ -137,12 +140,16 @@ t_s,origin_lat,origin_lon,dest_lat,dest_lon,kind,patience_s,from_outside,to_outs
 ### 6.1 成本
 
 ```python
-cost = sum(s.walked_m + s.waited_s * w.cfg.walk_mps for s in w.students)
+cost = sum(s.done_t - s.spec.t for s in w.students)      # 整天跑完後
 ```
 
-學生總走路公尺，加上等待秒數換算成走路公尺，等待 1 秒和走 1 秒一樣。所有學生都算，包括一路走到終點的人。貨車里程不算進學生成本，需要時另外加。
+全部學生的總通勤秒數：走路 + 等待 + 騎車。所有學生都算，包括一路走到終站的人。貨車里程不算進去，需要時另外加。
 
-計時細節：走路的成本在開始走時就記下，等待的成本在等完時才記下。整天加總不受影響，但在一天中間切開比較時要注意。
+跑到一半要算累計成本時，用 `walked_m / walk_mps + waited_s + ridden_m / ride_mps`。走路和騎車在出發時就整段記下，所以在一天中間切開比較時要注意。
+
+每個人都直接騎到終站也要花時間，這部分再怎麼調度都省不掉。範例需求的下限約每人 3.8 分鐘。
+
+2026-12-19 以前的成本是「走路公尺 + 等待秒數 × 1.2」，不算騎車，不能和現在的數字比。
 
 ### 6.2 和「不調度」比較
 
@@ -174,7 +181,8 @@ cost = sum(s.walked_m + s.waited_s * w.cfg.walk_mps for s in w.students)
 - 範例需求是暫用需求，鄰站溢出、滿站改還、官方調度的影響都還沒從估計中剔除。
 - 不介入調度站點名單、裝卸固定時間 60 秒、貨車出發位置都是暫定值。
 - 公館 1、4 號出口在羅斯福路對面，貨車要繞很遠（1 號出口直線 34 m，開車 1,582 m）。
-- 學生的應對類型比例、耐心、順路繞路上限都是假設，尚未從資料估計。
+- 假設每位學生都看 app、都選最快、也願意走去別站，還沒有資料或問卷支持。
+- 需求來自借車紀錄，裡面已經包含從鄰站走過來的人，模擬器又會讓人走去鄰站，可能重複計算。
 
 ## 資料授權
 

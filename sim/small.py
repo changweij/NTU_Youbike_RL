@@ -42,6 +42,7 @@ def config(**overrides):
 def demand():
     """兩波人潮：07:40–07:50、08:40–08:50 各 12 人從宿舍往教學區；其餘時間每 15 分鐘 1 人。
 
+    起點、終點都是站（使用者 2026-12-19 決定）：每 5 人有 2 人從 D1、3 人從 D2 出發，都到 C。
     應對類型依序輪流：一站一站試、先等再走、看 app，比例 1:1:1。先等再走的耐心是 180 秒。
     """
     kinds = (SEQUENTIAL, WAIT, APP)
@@ -51,8 +52,6 @@ def demand():
     times += [7 * H + 15 * 60 * k for k in range(8) if not (2 <= k <= 3 or 6 <= k <= 7)]
     out = []
     for n, t in enumerate(sorted(times)):
-        ox = (-40, 20, 80, 160, 200)[n % 5]
-        dx = (40, 75, 110)[n % 3]
-        out.append(StudentSpec(t=float(t), origin=(ox, -30), dest=(dx, 850),
+        out.append(StudentSpec(t=float(t), origin=(0, 0, 1, 1, 1)[n % 5], dest=2,
                                kind=kinds[n % 3], patience_s=180.0))
     return out
