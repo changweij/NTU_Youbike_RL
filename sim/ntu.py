@@ -16,12 +16,15 @@
 - bikes_date = "2025-05-13"：初始車數取這天 00:00 前 2 小時內最後一筆快照（週二，79 站都有資料）；
   2 小時內沒有快照的站補成半滿，見 JSON 的 filled。t0 改成別的時刻時，初始車數不會跟著變。
 - 其他（走路、騎車速度、繞路係數等）照 Config 的預設，可以用 overrides 改。
+- exit_margin_m = 400：進出範圍的位置。每站的 exit_xy 是該站往外框（79 站外框再加這個距離，和
+  tools/build_ntu.py 的路網外框相同）最近的一邊的垂直投影。這是假設，沒有資料根據。
 - 路網規則（哪些路能開、單行、接站）見 tools/build_ntu.py。不介入調度的站 node 是 None
   （raw/no_truck_stations.csv，暫定，待使用者確認）。
 """
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -45,6 +48,20 @@ def _network():
 
 
 @lru_cache(maxsize=None)
+def _stations(exit_margin_m):
+    """79 站，補上 exit_xy：外框最近一邊的垂直投影。"""
+    stations = _network()[2]
+    xs, ys = zip(*(st.xy for st in stations))
+    x0, x1 = min(xs) - exit_margin_m, max(xs) + exit_margin_m
+    y0, y1 = min(ys) - exit_margin_m, max(ys) + exit_margin_m
+
+    def exit_xy(x, y):
+        return min((x - x0, (x0, y)), (x1 - x, (x1, y)), (y - y0, (x, y0)), (y1 - y, (x, y1)),
+                   key=lambda side: side[0])[1]
+    return tuple(replace(st, exit_xy=exit_xy(*st.xy)) for st in stations)
+
+
+@lru_cache(maxsize=None)
 def _bikes0(date):
     d = json.loads((DATA / f"ntu_bikes0_{date}.json").read_text(encoding="utf-8"))
     return tuple(d["bikes"][sno] for sno in _network()[3])
@@ -56,8 +73,10 @@ def stations_by_sno():
 
 def config(n_trucks=4, truck_capacity=14, truck_speed_mps=5.5, load_fixed_s=60.0,
            load_per_bike_s=10.0, start_nodes=None, t0=0.0, t1=86400.0,
-           bikes_date="2025-05-13", **overrides) -> Config:
-    nodes, edges, stations, _ = _network()
+           bikes_date="2025-05-13",
+           exit_margin_m=400.0, **overrides) -> Config:
+    nodes, edges, _, _ = _network()
+    stations = _stations(exit_margin_m)
     if start_nodes is None:
         start_nodes = [stations[stations_by_sno()[START_SNO]].node] * n_trucks
     if len(start_nodes) != n_trucks:
