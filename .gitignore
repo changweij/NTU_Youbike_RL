@@ -6,3 +6,7 @@ __pycache__/
 ref/
 _contaminated_2026-12/
 rl/runs/
+# 執行時自動編譯的檔案
+*.bin
+*.bin.tmp
+.naive_build.c
